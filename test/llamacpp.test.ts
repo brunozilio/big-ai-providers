@@ -105,6 +105,23 @@ describe("llamacpp", () => {
     expect(models[0].window).toBe(65_536);
   });
 
+  test("every tier comes from the account's own catalog, the downloaded models first", () => {
+    expect([llamacpp.declared.catalogTiers, llamacpp.declared.tierModels]).toEqual([true, undefined]);
+    const listed = {
+      data: [
+        { id: "o/r/B.Q8_0.gguf", complete: false, received: 10, total: 100 },
+        { id: "o/r/A.Q4_K_M.gguf", complete: true },
+        { id: "o/r/C.Q4_K_M.gguf", complete: true },
+      ],
+    };
+    const models = collect(llamacpp, configOf(), () => listed);
+    expect(models.map((model) => model.id)).toEqual([
+      "llamacpp-local:o/r/A.Q4_K_M.gguf",
+      "llamacpp-local:o/r/C.Q4_K_M.gguf",
+      "llamacpp-local:o/r/B.Q8_0.gguf",
+    ]);
+  });
+
   test("a turn carries the formats, the context and the effort switches", () => {
     const body = encoded(llamacpp, { model: "o/r/M.gguf", effort: "low" }).body;
     expect(body.temperature).toBe(0.6);

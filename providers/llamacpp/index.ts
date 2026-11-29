@@ -74,6 +74,7 @@ export function provider() {
     window: 65_536,
     framing: "sse",
     servesAll: true,
+    catalogTiers: true,
     needs: ["local"],
     region: "local",
     dataHandling: { training: "no", retention: "none" },
@@ -122,6 +123,7 @@ export function page({ value }, ctx) {
   const listed = Array.isArray(value?.data) ? value.data : [];
   const models: Model[] = listed
     .filter((item) => typeof item?.id === "string" && shown(item.id))
+    .sort((a, b) => Number(Boolean(b.complete)) - Number(Boolean(a.complete)))
     .map((item) => {
       const model = option(ctx, item.id, labelOf(item));
       model.window = Number.parseInt(ctx.config.context, 10) || null;

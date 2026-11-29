@@ -22,6 +22,15 @@ describe("tier models", () => {
     }
   });
 
+  test("a provider without fixed models takes every tier from the account's catalog", () => {
+    for (const provider of providers.filter((each) => NO_FIXED_MODEL.includes(each.folder))) {
+      expect([provider.folder, provider.declared.catalogTiers, provider.declared.tierModels]).toEqual([provider.folder, true, undefined]);
+    }
+    for (const provider of providers.filter((each) => !NO_FIXED_MODEL.includes(each.folder))) {
+      expect([provider.folder, provider.declared.catalogTiers ?? false]).toEqual([provider.folder, false]);
+    }
+  });
+
   test("a way with its own catalog names its own models for every tier", () => {
     for (const provider of providers) {
       for (const way of (provider.ways("en") ?? []).filter((each) => each.tierModels !== undefined)) {
