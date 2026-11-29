@@ -71,6 +71,7 @@ export function provider() {
     window: 131_072,
     framing: "sse",
     prices: { ...OPENAI, ...ANTHROPIC, ...VERTEX },
+    tierModels: { main: "claude-opus-5.5", plan: "claude-opus-5.5", explore: "gpt-6-luna", small: "gpt-6-luna" },
     priceDate: PRICE_DATE,
     region: "unknown",
     dataHandling: { training: "unknown", retention: "unknown" },

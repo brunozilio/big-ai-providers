@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { type Prices, priceOn } from "sdk/providers/index.ts";
 import { type Context, FakeHost, type Local, type Platform, contextOf, parsedTime } from "./host.ts";
 
 export const ROOT = new URL("../providers/", import.meta.url);
@@ -540,11 +541,14 @@ export function priceName(provider: Shipped, model: string): string {
   return name;
 }
 
-export function priceOf(provider: Shipped, model: string): any {
-  const listed = Object.entries(provider.prices).map(([name, price]) => [priceKey(name), price] as const);
-  const found = listed.find(([known]) => known === priceKey(priceName(provider, model)));
-  return found?.[1];
+export const today = () => new Date().toISOString().slice(0, 10);
+
+export function priceIn(prices: Prices, model: string, day = today()): any {
+  const found = Object.keys(prices).find((known) => priceKey(known) === priceKey(model));
+  return found === undefined ? undefined : priceOn(prices, found, day);
 }
+
+export const priceOf = (provider: Shipped, model: string, day = today()): any => priceIn(provider.prices, priceName(provider, model), day);
 
 const micro = (usd: number) => Math.round(usd * 1_000_000);
 

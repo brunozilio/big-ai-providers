@@ -69,6 +69,7 @@ export function provider() {
     prices: XAI,
     priceDate: PRICE_DATE,
     owns: ["grok"],
+    tierModels: { main: "grok-4.7", plan: "grok-4.7", explore: "grok-4.20-0309-non-reasoning", small: "grok-4.20-0309-non-reasoning" },
     makers: [["grok", "logo.svg"]],
     region: "unknown",
     dataHandling: { training: "unknown", retention: "unknown" },

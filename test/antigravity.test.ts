@@ -10,6 +10,7 @@ import {
   configOf,
   failed,
   header,
+  priceIn,
   refreshable,
   serves,
   shipped,
@@ -405,12 +406,40 @@ describe("the short names of the ways", () => {
 });
 
 describe("the Gemini API key way", () => {
+  const way = () => antigravity.ways("en").find((item: { key: string }) => item.key === "api_key");
+  const on = (model: string, day: string) => priceIn(way().usage.prices, model, day);
+
   test("declares its own usage name, price date and pay-per-use prices", () => {
-    const way = antigravity.ways("en").find((item: { key: string }) => item.key === "api_key");
-    expect(way.usage.name).toBe("Gemini API");
-    expect(way.usage.priceDate).toBe("2026-11-29");
-    expect(way.usage.prices["gemini-2.5-pro"]).toMatchObject({ input: 1.25, output: 10, cacheRead: 0.125 });
-    expect(way.usage.prices["gemini-2.5-pro"].tiers[0]).toMatchObject({ above: 200_000, input: 2.5, output: 15 });
-    expect(way.usage.prices["gemini-3.5-flash-lite"]).toMatchObject({ input: 0.3, output: 2.5, cacheRead: 0.03 });
+    expect(way().usage.name).toBe("Gemini API");
+    expect(way().usage.priceDate).toBe("2026-11-29");
+    expect(on("gemini-2.5-pro", "2026-11-30")).toMatchObject({ input: 1.25, output: 10, cacheRead: 0.125 });
+    expect(on("gemini-2.5-pro", "2026-11-30").tiers[0]).toMatchObject({ above: 200_000, input: 2.5, output: 15 });
+    expect(on("gemini-3.5-flash-lite", "2026-11-30")).toMatchObject({ input: 0.3, output: 2.5, cacheRead: 0.03 });
+  });
+
+  test("the announced price changes take over on their day", () => {
+    for (const model of ["gemini-4-carbon", "gemini-4-argon"]) {
+      expect(on(model, "2026-11-30")).toMatchObject({ input: 2, output: 10, cacheRead: 0.1 });
+      expect(on(model, "2026-12-01")).toMatchObject({ input: 4, output: 20, cacheRead: 0.2 });
+    }
+    for (const model of ["gemini-3.8-flash", "gemini-3.6-flash"]) {
+      expect(on(model, "2026-12-31")).toMatchObject({ input: 0.75, output: 3.75, cacheRead: 0.075 });
+      expect(on(model, "2027-01-01")).toMatchObject({ input: 1.5, output: 7.5, cacheRead: 0.15 });
+    }
+    expect(on("gemini-4-neon", "2027-06-01")).toMatchObject({ input: 3, output: 15, cacheRead: 0.15 });
+  });
+
+  test("a model the API routes to another from a day is billed at that model's rates", () => {
+    expect(on("gemini-2.5-pro", "2026-12-01")).toMatchObject({ input: 0.75, output: 3.75, cacheRead: 0.075, tiers: [] });
+    expect(on("gemini-2.5-pro", "2027-01-01")).toMatchObject({ input: 1.5, output: 7.5, cacheRead: 0.15 });
+    expect(on("gemini-2.5-flash", "2026-12-01")).toMatchObject({ input: 0.3, output: 2.5, cacheRead: 0.03 });
+  });
+
+  test("grounding is charged per query from Gemini 3 and per grounded prompt on Gemini 2.5", () => {
+    expect(on("gemini-4-argon", "2026-12-01").search).toBe(0.014);
+    expect(on("gemini-3.1-flash-lite", "2026-11-30").search).toBe(0.014);
+    expect(on("gemini-2.5-flash-lite", "2026-11-30").search).toBe(0.035);
+    expect(on("gemini-2.5-pro", "2026-11-30").search).toBe(0.035);
+    expect(on("gemini-2.5-pro", "2026-12-01").search).toBe(0.014);
   });
 });
