@@ -248,7 +248,7 @@ export function accountLabel(body: string): string | null {
   const value = json(body);
   if (value === undefined) return null;
   const [id, access] = [claimsOf(value?.id_token), claimsOf(value?.access_token)];
-  const found = [value?.account?.email_address, value?.account?.email, value?.email, id?.email, access?.email];
+  const found = [value?.email, id?.email, access?.email];
   const label = found.find((text) => typeof text === "string" && text.trim().includes("@") && text.trim().length <= 254);
   return label === undefined ? null : label.trim();
 }
@@ -281,7 +281,8 @@ function standard(args: any) {
     account_id: "",
     expires_at: valid(at) ? saved(at) : null,
   };
-  const email = accountLabel(body) ?? previous?.email ?? null;
+  const told = typeof args?.email === "string" && args.email.includes("@") ? args.email.trim() : null;
+  const email = told ?? accountLabel(body) ?? previous?.email ?? null;
   const subject = accountSubject(body) ?? previous?.subject ?? null;
   if (email !== null) tokens.email = email;
   if (subject !== null) tokens.subject = subject;
@@ -330,45 +331,7 @@ const positiveOf = (value: unknown, most = Number.MAX_SAFE_INTEGER) =>
 
 const trimmed = (item: any, key: string): string => (typeof item?.[key] === "string" ? item[key].trim() : "");
 
-function modelOf(provider: string, args: any) {
-  const item = args?.item;
-  const id = trimmed(item, typeof args?.id === "string" ? args.id : "id");
-  if (id === "") return null;
-  const label = trimmed(item, "display_name");
-  const model: Record<string, unknown> = optionOf(provider, id, label === "" ? id : label);
-  const window = positiveOf(item?.[typeof args?.window === "string" ? args.window : "max_input_tokens"]);
-  if (window !== null) model.window = window;
-  const levels = Array.isArray(item?.supported_reasoning_levels)
-    ? item.supported_reasoning_levels.map((level) => level?.effort).filter((effort) => typeof effort === "string")
-    : [];
-  model.capabilities = capabilitiesOf({
-    reasoning: item?.capabilities?.thinking?.supported === true,
-    adaptive_thinking: item?.capabilities?.thinking?.types?.adaptive?.supported === true,
-    max_output_tokens: positiveOf(item?.max_tokens, 4294967295),
-    auto_compact_token_limit: positiveOf(item?.auto_compact_token_limit),
-    effective_context_window_percent: positiveOf(item?.effective_context_window_percent, 4294967295),
-    reasoning_levels: levels,
-  });
-  return model;
-}
 
-export const UNDECLARED_OUTPUT_LIMIT = 8192;
-
-function outputLimit(args: any): number {
-  const declared = args?.model?.capabilities?.max_output_tokens;
-  const asked = args?.body?.max_tokens;
-  if (typeof declared !== "number") return UNDECLARED_OUTPUT_LIMIT;
-  return Number.isInteger(asked) && asked >= 0 ? Math.min(declared, asked) : declared;
-}
-
-export function toolsInConversation(model: string): boolean {
-  const name = model.split(":").pop() ?? "";
-  if (!name.startsWith("gpt-")) return false;
-  const version = name.slice(4).split("-")[0];
-  const [major, minor = "0"] = version.includes(".") ? version.split(/\.(.*)/s) : [version, "0"];
-  if (!/^\d+$/.test(major) || !/^\d+$/.test(minor)) return false;
-  return Number(major) > 5 || (Number(major) === 5 && Number(minor) >= 4);
-}
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -376,7 +339,6 @@ const DAY = 24 * HOUR;
 export function span(seconds: number, language: string): string {
   const pick = (english: string, spanish: string, portuguese: string) =>
     language === "en" ? english : language === "es" ? spanish : portuguese;
-  if (seconds === 18_000) return pick("Session (5 h)", "Sesión (5 h)", "Sessão (5 h)");
   if (seconds === 604_800) return pick("Week", "Semana", "Semana");
   if (seconds === DAY) return pick("1 day", "1 día", "1 dia");
   if (seconds > DAY && seconds % DAY === 0) {
@@ -485,10 +447,6 @@ export function answered(state: Local, name: string, args: any): { found: boolea
   if (ran.found) return ran;
   const value = (() => {
     switch (name) {
-      case "models.outputLimit":
-        return outputLimit(args);
-      case "models.toolsInConversation":
-        return toolsInConversation(field(args, "name"));
       case "log":
         state.logs.push(typeof args === "string" ? args : "");
         return null;
@@ -510,8 +468,6 @@ export function answered(state: Local, name: string, args: any): { found: boolea
         return later(args);
       case "crypto.uuid":
         return randomUUID();
-      case "catalog.model":
-        return modelOf(state.provider, args);
       case "catalog.option":
         return optionOf(state.provider, field(args, "id"), field(args, "label"));
       default:

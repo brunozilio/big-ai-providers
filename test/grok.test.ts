@@ -15,11 +15,11 @@ import {
   needsRefresh,
   parse,
   refreshable,
-  requestShape,
   shipped,
   tokensOf,
   valid,
 } from "./provider.ts";
+import { encoded } from "./turn.ts";
 
 const grok = await shipped("grok");
 
@@ -48,12 +48,11 @@ function signed(replies: [number, unknown][]) {
   return { ...grok.signedIn(host), host };
 }
 
-const sent = (model: string, effort: string, chosen: unknown = null) =>
-  requestShape(grok, chosen, { model, reasoning: { effort, summary: "auto" } });
+const sent = (model: string, effort: string, chosen: unknown = null) => encoded(grok, { model: model.split(":").pop(), effort }, chosen).body;
 
 describe("grok loads", () => {
   test("grok loads and answers through its script", () => {
-    expect([grok.id, grok.wire(), grok.path(), grok.rank]).toEqual(["grok-subscription", "responses", "/responses", 60]);
+    expect([grok.id, grok.framing, grok.rank]).toEqual(["grok-subscription", "sse", 60]);
     expect(grok.logo.startsWith("<svg")).toBe(true);
     const config = signedIn();
     expect(valid(grok, config)).toBe(true);
@@ -87,8 +86,9 @@ describe("grok", () => {
   test("turns go to the xai responses api with the bearer", () => {
     const config = signedIn();
     expect(baseOf(grok, config)).toBe("https://api.x.ai/v1");
-    expect(grok.headers(config)).toContainEqual(["authorization", "Bearer a"]);
-    expect(grok.path()).toBe("/responses");
+    const turn = encoded(grok, {}, null, config);
+    expect(turn.url).toBe("https://api.x.ai/v1/responses");
+    expect(turn.headers).toContainEqual(["authorization", "Bearer a"]);
   });
 
   test("a refresh is a form to the xai token endpoint", () => {
@@ -128,7 +128,7 @@ describe("grok", () => {
   });
 
   test("the body carries the bare model and xai's effort", () => {
-    const body = requestShape(grok, null, { model: "grok-subscription:grok-4.6", reasoning: { effort: "high", summary: "auto" } });
+    const body = sent("grok-4.6", "high");
     expect(body.model).toBe("grok-4.6");
     expect(body.reasoning).toEqual({ effort: "high" });
   });
@@ -251,20 +251,22 @@ describe("grok", () => {
 
 describe("grok client", () => {
   const credentials = (expiresAt: string) => configOf({ auth: { access_token: "access-1", refresh_token: "refresh-1", expires_at: expiresAt } });
-  const turn = (model: string) => ({ model, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }], instructions: "Help the user.", reasoning: { effort: "high", summary: "auto" }, store: false });
+  const turn = (model: string) => encoded(grok, { model, effort: "high" }, null, credentials("2099-01-01T00:00:00Z"));
 
   test("a turn goes to the xai responses api", () => {
     const config = credentials("2099-01-01T00:00:00Z");
-    expect(`${baseOf(grok, config)}${grok.path(config)}`).toBe("https://api.x.ai/v1/responses");
+    const sent = turn("model-1");
+    expect(sent.url).toBe("https://api.x.ai/v1/responses");
+    expect(sent.headers).toContainEqual(["authorization", "Bearer access-1"]);
     expect(grok.headers(config)).toContainEqual(["authorization", "Bearer access-1"]);
-    const body = requestShape(grok, null, turn("grok-subscription:model-1"));
+    const body = sent.body;
     expect(body.model).toBe("model-1");
     expect(body.reasoning).toBeUndefined();
     expect(body.store).toBe(false);
   });
 
   test("a known reasoning model gets its effort alone", () => {
-    expect(requestShape(grok, null, turn("grok-subscription:grok-4.6")).reasoning).toEqual({ effort: "high" });
+    expect(turn("grok-4.6").body.reasoning).toEqual({ effort: "high" });
   });
 
   test("an expired token is refreshed before the turn", () => {

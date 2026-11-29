@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { FakeHost, baseOf, bearer, collect, configOf, header, modelOf, needsRefresh, parse, requestShape, shipped } from "./provider.ts";
+import { FakeHost, baseOf, bearer, collect, configOf, header, modelOf, needsRefresh, parse, shipped } from "./provider.ts";
+import { PIXEL, assistant, call, encoded, result, text, user } from "./turn.ts";
 
 const copilot = await shipped("copilot");
 
@@ -28,15 +29,19 @@ function signed(replies: [number, unknown][]) {
   return { ...copilot.signedIn(host), host };
 }
 
+const SIGNED = configOf({ auth: bearer("gho_x") });
+
+const sent = (model: unknown, given: Record<string, unknown> = {}) => encoded(copilot, given, model, SIGNED);
+
 function shapedMessages(caps: Record<string, unknown>, effort: string) {
-  const body = { max_tokens: 64000, thinking: { type: "adaptive", display: "summarized" }, output_config: { effort: "low" } };
-  return copilot.shape(served(["/v1/messages"], caps), body, effort, { cache: "none" });
+  const body = sent(served(["/v1/messages"], caps), { effort, max_tokens: 64000, intent: { cache: "none", priority: "now" } }).body;
+  return Object.fromEntries(["max_tokens", "thinking", "output_config"].filter((key) => body[key] !== undefined).map((key) => [key, body[key]]));
 }
 
 describe("copilot", () => {
   test("claude through copilot marks the system, the tools and the conversation unless asked not to", () => {
-    const body = { max_tokens: 100, system: [{ type: "text", text: "s" }], tools: [{ name: "a" }] };
-    const shaped = copilot.shape(served(["/v1/messages"]), body, "low", { cache: "long" });
+    const tools = [{ name: "a", description: "", schema: {} }];
+    const shaped = sent(served(["/v1/messages"]), { tools, intent: { cache: "long", priority: "now" } }).body;
     expect(shaped.cache_control).toEqual({ type: "ephemeral" });
     expect(shaped.system[0].cache_control).toEqual({ type: "ephemeral" });
     expect(shaped.tools[0].cache_control).toEqual({ type: "ephemeral" });
@@ -61,14 +66,14 @@ describe("copilot", () => {
 
   test("responses reason at the nearest offered level", () => {
     const model = served(["/responses"], { reasoning_levels: ["low", "medium", "high"] });
-    expect(copilot.shape(model, { reasoning: { effort: "high" } }, "max", null).reasoning).toEqual({ effort: "high", summary: "auto" });
-    const plain = copilot.shape(served(["/responses"]), { reasoning: {}, include: ["reasoning.encrypted_content"] }, "high", null);
+    expect(sent(model, { effort: "max" }).body.reasoning).toEqual({ effort: "high", summary: "auto" });
+    const plain = sent(served(["/responses"]), { effort: "high" }).body;
     expect(plain.reasoning).toBeUndefined();
     expect(plain.include).toBeUndefined();
   });
 
   test("chat stays within the model output limit", () => {
-    expect(copilot.shape(served([], { max_output_tokens: 4096 }), { max_tokens: 64000 }, "medium", null).max_tokens).toBe(4096);
+    expect(sent(served([], { max_output_tokens: 4096 }), { max_tokens: 64000 }).body.max_tokens).toBe(4096);
   });
 
   test("the device code is asked for with the copilot cli client", () => {
@@ -161,11 +166,12 @@ describe("copilot", () => {
 
   test("each model is served on the best api it offers", () => {
     const all = ["/chat/completions", "/responses", "/v1/messages"];
-    expect(copilot.wire(served(all))).toBe("messages");
-    expect(copilot.wire(served(all.slice(0, 2)))).toBe("responses");
-    expect(copilot.wire(served(all.slice(0, 1)))).toBe("chat");
-    expect(copilot.wire(null)).toBe("chat");
-    expect(copilot.path(configOf(), served(all))).toBe("/v1/messages");
+    const codec = (model: unknown) => sent(model).state.codec;
+    expect(codec(served(all))).toBe("messages");
+    expect(codec(served(all.slice(0, 2)))).toBe("responses");
+    expect(codec(served(all.slice(0, 1)))).toBe("chat");
+    expect(codec(null)).toBe("chat");
+    expect(sent(served(all)).url).toBe("https://api.githubcopilot.com/v1/messages");
   });
 
   test("a bare github token is taken but not a classic one", () => {
@@ -195,18 +201,15 @@ describe("copilot", () => {
   test("only a turn the user started is billed as theirs", () => {
     const messages = served(["/v1/messages"]);
     const responses = served(["/responses"]);
-    const turn = (model: unknown, body: unknown) => copilot.turnHeaders(model, body);
-    const user = { messages: [{ role: "assistant", content: "hi" }, { role: "user", content: "go" }] };
-    expect(header(turn(null, user), "x-initiator")).toBe("user");
-    const tool = { messages: [{ role: "assistant" }, { role: "tool", content: "ok" }, { role: "user", content: "note" }] };
-    expect(header(turn(null, tool), "x-initiator")).toBe("agent");
-    const anthropic = { messages: [{ role: "user", content: [{ type: "tool_result" }] }] };
-    expect(header(turn(messages, anthropic), "x-interaction-type")).toBe("conversation-agent");
-    const called = { input: [{ type: "function_call" }, { type: "function_call_output" }] };
-    expect(header(turn(responses, called), "x-initiator")).toBe("agent");
-    const fresh = { input: [{ type: "message", role: "user", content: [{ type: "input_image" }] }] };
-    const sent = turn(responses, fresh);
-    expect([header(sent, "x-initiator"), header(sent, "copilot-vision-request")]).toEqual(["user", "true"]);
+    const turn = (model: unknown, ...messages: unknown[]) => sent(model, { messages }).headers;
+    expect(header(turn(null, user(text("x")), assistant(text("hi")), user(text("go"))), "x-initiator")).toBe("user");
+    const used = assistant(call("t1", "Read", {}));
+    expect(header(turn(null, user(text("x")), used, user(result("t1", "ok"), text("note"))), "x-initiator")).toBe("agent");
+    expect(header(turn(messages, user(text("x")), used, user(result("t1", "ok"))), "x-interaction-type")).toBe("conversation-agent");
+    expect(header(turn(messages, user(text("x"))), "anthropic-version")).toBe("2023-06-01");
+    expect(header(turn(responses, user(text("x")), used, user(result("t1", "ok"))), "x-initiator")).toBe("agent");
+    const fresh = turn(responses, user({ type: "image", ...PIXEL }));
+    expect([header(fresh, "x-initiator"), header(fresh, "copilot-vision-request")]).toEqual(["user", "true"]);
   });
 
   test("an entry gives its window, limits, effort and apis", () => {
@@ -279,18 +282,11 @@ describe("copilot client", () => {
   test("claude goes to messages on the account api", () => {
     const claude = served(["/chat/completions", "/v1/messages"], { adaptive_thinking: true }, "claude-sonnet-4.5");
     const config = key();
-    const turn = {
-      model: "copilot-subscription:claude-sonnet-4.5",
-      max_tokens: 64000,
-      system: [{ type: "text", text: "Help the user." }],
-      messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
-      thinking: { type: "adaptive" },
-      output_config: { effort: "high" },
-    };
-    const body = requestShape(copilot, claude, turn);
-    expect(`${baseOf(copilot, config)}${copilot.path(config, claude, body)}`).toBe("https://api.business.githubcopilot.com/v1/messages");
-    expect(header(copilot.headers(config), "authorization")).toBe("Bearer gho_token");
-    expect(header(copilot.turnHeaders(claude, body), "anthropic-version")).toBe("2023-06-01");
+    const turn = encoded(copilot, { model: "claude-sonnet-4.5", effort: "high" }, claude, config);
+    const body = turn.body;
+    expect(turn.url).toBe("https://api.business.githubcopilot.com/v1/messages");
+    expect(header(turn.headers, "authorization")).toBe("Bearer gho_token");
+    expect(header(turn.headers, "anthropic-version")).toBe("2023-06-01");
     expect(body.model).toBe("claude-sonnet-4.5");
     expect(body.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(body.output_config).toEqual({ effort: "high" });
@@ -299,8 +295,9 @@ describe("copilot client", () => {
   test("gpt goes to responses with an offered effort", () => {
     const gpt = served(["/chat/completions", "/responses"], { reasoning_levels: ["low", "medium"] }, "gpt-5");
     const config = key();
-    const body = requestShape(copilot, gpt, { model: "copilot-subscription:gpt-5", input: [], reasoning: { effort: "high", summary: "auto" } });
-    expect(`${baseOf(copilot, config)}${copilot.path(config, gpt, body)}`).toBe("https://api.business.githubcopilot.com/responses");
+    const turn = encoded(copilot, { model: "gpt-5", effort: "high" }, gpt, config);
+    const body = turn.body;
+    expect(turn.url).toBe("https://api.business.githubcopilot.com/responses");
     expect(body.reasoning).toEqual({ effort: "medium", summary: "auto" });
   });
 
@@ -322,13 +319,13 @@ describe("copilot client", () => {
 
   test("a turn without known endpoints goes to chat completions", () => {
     const config = configOf({ auth: { access_token: "access-1", refresh_token: "refresh-1", account_id: "account-1", expires_at: "2099-01-01T00:00:00Z" } });
-    const turn = { model: "copilot-subscription:model-1", messages: [{ role: "system", content: "Help the user." }, { role: "user", content: "hello" }], max_tokens: 64000 };
-    const body = requestShape(copilot, null, turn);
+    const turn = encoded(copilot, {}, null, config);
+    const body = turn.body;
     expect(body.model).toBe("model-1");
-    expect(`${baseOf(copilot, config)}${copilot.path(config, null, body)}`).toBe("https://api.githubcopilot.com/chat/completions");
+    expect(turn.url).toBe("https://api.githubcopilot.com/chat/completions");
     expect(header(copilot.headers(config), "authorization")).toBe("Bearer access-1");
     expect(header(copilot.headers(config), "copilot-integration-id")).toBe("copilot-developer-cli");
-    expect(header(copilot.turnHeaders(null, body), "x-initiator")).toBe("user");
+    expect(header(turn.headers, "x-initiator")).toBe("user");
     expect(body.messages[0]).toEqual({ role: "system", content: "Help the user." });
   });
 });

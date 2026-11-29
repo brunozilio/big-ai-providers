@@ -1,6 +1,8 @@
 import type { ConfigSchema } from "sdk/providers/index.ts";
 import { type Config, type Tokens, account, invalid, refreshable, regional, unauthorized } from "sdk/providers/index.ts";
 import { BEDROCK } from "../prices/bedrock.ts";
+import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
+import { EVENT_STREAM } from "../wires/event_stream.ts";
 import { OPENAI } from "../prices/openai.ts";
 import { PRICE_DATE } from "../prices/date.ts";
 import { pickEffort, page as pageOf } from "./models.ts";
@@ -49,9 +51,9 @@ export function provider() {
     rank: 70,
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_0007",
     window: 200_000,
-    wire: "event_stream",
-    path: "/",
+    framing: "binary",
     prices: { ...BEDROCK, ...OPENAI },
+    pricePrefixes: ["global.", "us.", "eu.", "apac.", "anthropic.", "openai."],
     priceDate: PRICE_DATE,
     region: "unknown",
     dataHandling: { training: "unknown", retention: "unknown" },
@@ -92,14 +94,14 @@ export const base = ({ config }: { config: Config }, ctx) => runtime(ctx, accoun
 
 export const headers = ({ config }: { config: Config }, ctx) => signed(ctx, config.auth?.access_token ?? "", CHAT);
 
-export function bind({ config, body }: { config: Config; body: Record<string, unknown> }) {
+function bind(config: Config, body: Record<string, unknown>) {
   if (config.auth) body.profileArn = account(config);
   return body;
 }
 
 export const retriesAfterRefresh = ({ status }: { status: number }) => status === 401 || status === 403;
 
-export function shape({ model, body, effort }, ctx) {
+function shape(ctx, model, body, effort: string) {
   const prefix = `${ID}:`;
   const strip = (message) => {
     const input = message?.userInputMessage;
@@ -113,6 +115,20 @@ export function shape({ model, body, effort }, ctx) {
   delete body.output_config;
   return pickEffort(model, body, effort);
 }
+
+const hooks = (ctx) => ({
+  codec: () => EVENT_STREAM,
+  path: () => "/",
+  headers: (config: Config) => headers({ config }, ctx),
+  shape: (model, body, effort: string) => shape(ctx, model, body, effort),
+  bind,
+});
+
+export const encode = (input: EncodeInput, ctx) => encodeWith(hooks(ctx), input);
+
+export const frame = (input) => frameWith(EVENT_STREAM, input);
+
+export const classify = (input) => classifyWith(EVENT_STREAM, input);
 
 export function catalog({ config, after }: { config: Config; after: string }, ctx) {
   const arn = account(config);

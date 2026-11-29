@@ -1,4 +1,5 @@
 import type { ConfigSchema } from "sdk/providers/index.ts";
+import { spanned } from "../wires/windows.ts";
 import {
   type Config,
   API_KEY,
@@ -11,7 +12,6 @@ import {
   bearer,
   browser,
   EFFORTS,
-  cacheMarks,
   capabilities,
   chosen,
   callback,
@@ -23,22 +23,24 @@ import {
   jsonRequest,
   lasting,
   lifetime,
-  model,
   number,
   option,
   reasoning,
   refreshable,
   remove,
-  span,
+  type Headers,
   standard,
   unoffered,
   window,
   words,
   invalid,
   jsonLines,
-  messagesStream,
+  parsed,
 } from "sdk/providers/index.ts";
+import { model } from "../wires/catalog.ts";
 import { ANTHROPIC } from "../prices/anthropic.ts";
+import { type EncodeInput, type Refusal, classifyWith, encodeWith, frameWith, outputLimit } from "../wires/common.ts";
+import { MESSAGES, cacheMarks, messagesStream } from "../wires/messages.ts";
 import { PRICE_DATE } from "../prices/date.ts";
 
 const HOURS_5 = 18_000;
@@ -81,8 +83,7 @@ export function provider() {
     rank: 20,
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_0005",
     window: 200_000,
-    wire: "messages",
-    path: "/messages",
+    framing: "sse",
     laterDiscount: 0.5,
     prices: ANTHROPIC,
     priceDate: PRICE_DATE,
@@ -98,7 +99,7 @@ export function provider() {
 
 const FILTERING_SEARCH = ["fable", "mythos", "opus-5", "opus-4-8", "opus-4-7", "opus-4-6", "sonnet-5", "sonnet-4-6"];
 
-export function webSearch({ name }: { name: string }) {
+function searchTool(name: string) {
   const filtering = FILTERING_SEARCH.some((family) => name.includes(family));
   return { type: filtering ? "web_search_20260209" : "web_search_20250305", name: "web_search" };
 }
@@ -187,17 +188,17 @@ export function headers({ config }: { config: Config }, ctx) {
 
 const IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude.";
 
-export function shape({ model, body, effort, intent }, ctx) {
+function shape(ctx, model: Model | null, body, effort: string, intent) {
   const existing = Array.isArray(body.system) ? body.system : [];
   body.system = [{ type: "text", text: IDENTITY }, ...existing];
   const ttl = lifetime(intent, { long: ctx.config.cache_long, short: ctx.config.cache_short });
   cacheMarks(body, ttl ? { type: "ephemeral", ttl } : null);
-  body.max_tokens = ctx.models.outputLimit({ model, body });
+  body.max_tokens = outputLimit(model, body);
   remove(body, ["thinking", "output_config"]);
   return thinking(body, model, effort);
 }
 
-export function bind({ config, body }: { config: Config; body: Record<string, unknown> }) {
+function bind(config: Config, body: Record<string, unknown>) {
   if (!keyed(config) || !Array.isArray(body.system)) return body;
   const kept = body.system.filter((block) => block?.text !== IDENTITY);
   if (kept.length > 0) body.system = kept;
@@ -236,23 +237,33 @@ export function batchAnswers({ text }) {
   });
 }
 
-const REFUSALS: Record<string, string> = {
-  authentication_error: "unauthorized",
-  rate_limit_error: "overloaded",
-  overloaded_error: "overloaded",
-  api_error: "overloaded",
-};
+const SIDE: Record<string, string> = { permission_error: "provider" };
 
-export function refusal({ body }: { status: number; body: string }) {
+function refused(status: number, text: string): Refusal {
+  const found = MESSAGES.classify(status, text);
   let error;
   try {
-    error = JSON.parse(body)?.error;
+    error = JSON.parse(text)?.error;
   } catch (_) {
-    return null;
+    return found;
   }
-  if (typeof error?.message !== "string") return null;
-  return { kind: REFUSALS[error.type] ?? "", message: error.message };
+  return SIDE[error?.type] === undefined ? found : { kind: SIDE[error.type], message: found.message };
 }
+
+export const classify = (input: { status: number; headers: Headers; body: string }) => classifyWith({ ...MESSAGES, classify: refused }, input);
+
+const hooks = (ctx) => ({
+  codec: () => MESSAGES,
+  path: () => "/messages",
+  headers: (config: Config) => headers({ config }, ctx),
+  shape: (model: Model | null, body, effort: string, intent) => shape(ctx, model, body, effort, intent),
+  bind,
+  webSearch: searchTool,
+});
+
+export const encode = (input: EncodeInput, ctx) => encodeWith(hooks(ctx), input);
+
+export const frame = (input) => frameWith(MESSAGES, input);
 
 export const catalog = ({ config }: { config: Config }, ctx) => get(config, ctx.config.api, headers({ config }, ctx), "/models?limit=1000");
 
@@ -284,8 +295,8 @@ export function windows({ value, language }, ctx) {
     const entry = value[id] ?? {};
     const used = number(entry.utilization);
     if (used === undefined) return [];
-    const spanned = span(ctx, length, language);
-    const label = family === "" ? spanned : `${spanned} (${family})`;
+    const shown = spanned(ctx, length, language);
+    const label = family === "" ? shown : `${shown} (${family})`;
     return [lasting(ctx, window(id, label, used, instant(ctx, entry.resets_at)), length)];
   });
   return { plan: null, windows: found };
@@ -304,7 +315,12 @@ export function refresh({ previous }: { previous: Tokens }, ctx) {
   ]);
 }
 
-export const tokens = (input, ctx) => standard(ctx, input);
+const accountEmail = (body: string): string | null => {
+  const email = parsed(body)?.account?.email_address;
+  return typeof email === "string" ? email : null;
+};
+
+export const tokens = (input, ctx) => standard(ctx, { ...input, email: accountEmail(input.body) });
 
 function authorize(ctx, challenge: string, state: string, redirect: string) {
   const query = form(ctx, [
@@ -334,6 +350,7 @@ export function signIn(_: unknown, ctx) {
         ["state", state],
       ]),
     tokens,
+    account: accountEmail,
   });
   return { auth };
 }

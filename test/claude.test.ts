@@ -13,11 +13,11 @@ import {
   header,
   modelOf,
   priceOf,
-  requestShape,
   shipped,
   tokensOf,
   valid,
 } from "./provider.ts";
+import { classified, encoded } from "./turn.ts";
 
 const claude = await shipped("claude");
 const grok = await shipped("grok");
@@ -32,35 +32,18 @@ const subscription = () =>
 
 type Intent = { cache?: string; priority?: string };
 
-function wireBody(model: string, intent: Intent = {}, tools: unknown[] = []) {
-  const body: Record<string, unknown> = {
-    model,
-    max_tokens: 64000,
-    stream: true,
-    thinking: { type: "adaptive", display: "summarized" },
-    output_config: { effort: "high" },
-    system: [{ type: "text", text: "Help the user." }],
-    messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
-    intent: { cache: intent.cache ?? "short", priority: intent.priority ?? "now", key: "k" },
-  };
-  if (tools.length > 0) body.tools = tools;
-  return body;
-}
-
 function turn(config: Record<string, any>, model: string, intent: Intent = {}, tools: unknown[] = [], chosen: unknown = null) {
-  const shaped = requestShape(claude, chosen, wireBody(model, intent, tools));
-  const body = claude.bind(config, shaped);
-  const url = `${baseOf(claude, config)}${claude.path(config, chosen, shaped)}`;
-  return { url, headers: claude.headers(config), body };
+  const given = { model, effort: "high", intent: { cache: intent.cache ?? "short", priority: intent.priority ?? "now", key: "k" }, tools };
+  return encoded(claude, given, chosen, config);
 }
 
-const READ = { name: "Read", description: "Reads", input_schema: {} };
+const READ = { name: "Read", description: "Reads", schema: {} };
 
-const cachedAs = (intent: Intent) => turn(subscription(), "claude-subscription:model-1", intent, [READ]).body;
+const cachedAs = (intent: Intent) => turn(subscription(), "model-1", intent, [READ]).body;
 
 describe("claude", () => {
   test("a turn goes to the messages api signed in", () => {
-    const { url, headers, body } = turn(subscription(), "claude-subscription:model-1");
+    const { url, headers, body } = turn(subscription(), "model-1");
     expect(body.model).toBe("model-1");
     expect(url).toBe(MESSAGES);
     expect(header(headers, "x-api-key")).toBeUndefined();
@@ -146,14 +129,15 @@ describe("claude", () => {
 
   test("a refused side call tells what the provider said and only a lost session asks to sign in", () => {
     const refused = (kind: string, message: string) => JSON.stringify({ type: "error", error: { type: kind, message } });
-    expect(claude.refusal(403, refused("permission_error", "OAuth token does not meet scope requirement user:profile"))).toEqual({
-      kind: "",
+    expect(classified(claude, 403, refused("permission_error", "OAuth token does not meet scope requirement user:profile"))).toEqual({
+      kind: "provider",
       message: "OAuth token does not meet scope requirement user:profile",
     });
-    expect(claude.refusal(403, refused("authentication_error", "token revoked"))).toEqual({ kind: "unauthorized", message: "token revoked" });
-    expect(claude.refusal(429, refused("rate_limit_error", "slow down"))).toEqual({ kind: "overloaded", message: "slow down" });
-    expect(claude.refusal(403, JSON.stringify("blocked"))).toBeNull();
-    expect(claude.refusal(401, "{}")).toBeNull();
+    expect(classified(claude, 403, refused("authentication_error", "token revoked"))).toEqual({ kind: "unauthorized", message: "token revoked" });
+    expect(classified(claude, 429, refused("rate_limit_error", "slow down"))).toEqual({ kind: "overloaded", message: "slow down" });
+    expect(classified(claude, 403, JSON.stringify("blocked"))).toEqual({ kind: "unauthorized", message: JSON.stringify("blocked") });
+    expect(classified(claude, 401, "{}")).toEqual({ kind: "unauthorized", message: "{}" });
+    expect(classified(claude, 429, refused("rate_limit_error", "wait"), [["retry-after-ms", "150"]])).toEqual({ kind: "overloaded", message: "wait", retry_after_ms: 150 });
   });
 
   test("the browser is sent with the profile and inference scopes and the code is exchanged as json with the state", () => {
@@ -173,7 +157,7 @@ describe("claude", () => {
   });
 
   test("it speaks as claude code", () => {
-    const body = requestShape(claude, null, { model: "claude-subscription:claude-sonnet-4-5", system: [{ type: "text", text: "x" }] });
+    const body = turn(subscription(), "claude-sonnet-4-5").body;
     expect(body.system[0].text).toBe(IDENTITY);
     expect(body.max_tokens).toBe(8192);
   });
@@ -181,7 +165,7 @@ describe("claude", () => {
   test("the output limit is the smaller of what the model declares and what the request asks", () => {
     const shaped = (declared: number | null, asked: number) => {
       const model = modelOf("claude-subscription:claude-sonnet-4-5", "Sonnet", { capabilities: { max_output_tokens: declared } });
-      return requestShape(claude, model, { model: "claude-subscription:claude-sonnet-4-5", max_tokens: asked }).max_tokens;
+      return encoded(claude, { model: "claude-sonnet-4-5", max_tokens: asked }, model, subscription()).body.max_tokens;
     };
     expect(shaped(32_000, 64_000)).toBe(32_000);
     expect(shaped(128_000, 64_000)).toBe(64_000);
@@ -201,7 +185,7 @@ describe("claude", () => {
   });
 
   const thought = (model: string, effort: string, chosen: unknown = null) =>
-    requestShape(claude, chosen, { model: `claude-subscription:${model}`, output_config: { effort }, max_tokens: 4096 });
+    encoded(claude, { model, effort, max_tokens: 4096 }, chosen, subscription()).body;
 
   test("modern claude models think adaptively with the effort", () => {
     for (const model of ["claude-opus-5", "claude-sonnet-5-5", "claude-opus-4-6", "claude-haiku-5-5"]) {
@@ -262,7 +246,7 @@ describe("claude batches", () => {
 
   const later = () => {
     const config = subscription();
-    const body = claude.bind(config, requestShape(claude, null, wireBody("claude-subscription:model-1", { cache: "none", priority: "later" })));
+    const body = turn(config, "model-1", { cache: "none", priority: "later" }).body;
     return { config, body };
   };
 
@@ -300,14 +284,14 @@ describe("claude batches", () => {
   });
 
   test("a call that cannot wait never batches", () => {
-    const { url, body } = turn(subscription(), "claude-subscription:model-1");
+    const { url, body } = turn(subscription(), "model-1");
     expect(url).toBe(MESSAGES);
     expect(body.intent).toBeUndefined();
   });
 
   test("a refused batch falls back to the call now", () => {
-    expect(claude.refusal(400, "{}")).toBeNull();
-    expect(turn(subscription(), "claude-subscription:model-1", { cache: "none", priority: "later" }).url).toBe(MESSAGES);
+    expect(classified(claude, 400, "{}")).toEqual({ kind: "provider", message: "HTTP 400: {}" });
+    expect(turn(subscription(), "model-1", { cache: "none", priority: "later" }).url).toBe(MESSAGES);
   });
 
   test("a batch that does not end in time is cancelled and the call goes now", () => {
@@ -339,7 +323,7 @@ describe("claude api key", () => {
 
   test("an anthropic api key speaks the messages api without the subscription headers", () => {
     const config = pasted("sk-ant-api03-1");
-    const { url, headers, body } = turn(config, "claude-subscription:model-1");
+    const { url, headers, body } = turn(config, "model-1");
     expect(url).toBe(MESSAGES);
     expect(header(headers, "authorization")).toBe("Bearer sk-ant-api03-1");
     expect(header(headers, "anthropic-version")).toBe("2026-10-21");
@@ -363,7 +347,7 @@ describe("claude api key", () => {
   });
 
   test("a subscription turn of claude keeps its own version and oauth headers", () => {
-    const { headers } = turn(subscription(), "claude-subscription:model-1");
+    const { headers } = turn(subscription(), "model-1");
     expect(header(headers, "anthropic-version")).toBe("2023-06-01");
     expect(header(headers, "authorization")).toBe("Bearer access-1");
     expect(header(headers, "anthropic-beta")).toBeDefined();

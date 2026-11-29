@@ -1,3 +1,4 @@
+import { model } from "../providers/wires/catalog.ts";
 import { expect, test } from "bun:test";
 
 import { EPOCH, FakeHost, contextOf } from "./host.ts";
@@ -7,7 +8,7 @@ const ctx = (host?: FakeHost) => contextOf({ config: {}, state: { provider: "p",
 
 test("limits are formatted as the host formats them", () => {
   const limits = ctx().limits;
-  expect(limits.span({ seconds: 18_000, language: "pt-BR" })).toBe("Sessão (5 h)");
+  expect(limits.span({ seconds: 18_000, language: "pt-BR" })).toBe("5 h");
   expect(limits.span({ seconds: 86_400 * 30, language: "es" })).toBe("30 días");
   expect(limits.span({ seconds: 7200, language: "en" })).toBe("2 h");
   expect(limits.instant("2026-11-23T15:00:00.5+00:00")).toBe("2026-11-23T15:00:00.5Z");
@@ -43,8 +44,8 @@ test("the catalog names a model by its provider", () => {
   const catalog = ctx().catalog;
   expect(catalog.option({ id: "m", label: "M" })).toEqual({ id: "p:m", label: "M", provider: "p" });
   const item = { id: "m", display_name: "M", max_input_tokens: 9, capabilities: { thinking: { supported: true } } };
-  const model = catalog.model({ item, id: "id", window: "max_input_tokens" });
-  expect([model.id, model.label, model.window, model.capabilities.reasoning]).toEqual(["p:m", "M", 9, true]);
+  const found = model(ctx(), item);
+  expect([found.id, found.label, found.window, found.capabilities.reasoning]).toEqual(["p:m", "M", 9, true]);
 });
 
 test("the sign-in calls reach the host and other calls are refused outside it", () => {

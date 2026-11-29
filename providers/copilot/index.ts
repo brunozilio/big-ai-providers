@@ -4,8 +4,6 @@ import {
   type Model,
   type Reached,
   bearer,
-  cacheKey,
-  cacheMarks,
   capabilities,
   get,
   instant,
@@ -28,6 +26,10 @@ import { OPENAI } from "../prices/openai.ts";
 import { ANTHROPIC } from "../prices/anthropic.ts";
 import { VERTEX } from "../prices/vertex.ts";
 import { PRICE_DATE } from "../prices/date.ts";
+import { type Codec, type EncodeInput, type Refusal, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
+import { CHAT } from "../wires/chat.ts";
+import { MESSAGES, cacheMarks } from "../wires/messages.ts";
+import { RESPONSES, cacheKey } from "../wires/responses.ts";
 
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const MAX_INTERVAL = 60;
@@ -67,8 +69,7 @@ export function provider() {
     rank: 50,
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_0006",
     window: 131_072,
-    wire: "chat",
-    path: "/chat/completions",
+    framing: "sse",
     prices: { ...OPENAI, ...ANTHROPIC, ...VERTEX },
     priceDate: PRICE_DATE,
     region: "unknown",
@@ -83,9 +84,7 @@ function wireOf(model: Model | null | undefined): string {
   return "chat";
 }
 
-export const wire = ({ model }) => wireOf(model);
-
-export const path = ({ model }) => PATHS[wireOf(model)] ?? "/";
+const CODECS: Record<string, Codec> = { messages: MESSAGES, responses: RESPONSES, chat: CHAT };
 
 export const bare = ({ raw }: { raw: string }) => ({ auth: { access_token: raw.trim() } });
 
@@ -174,7 +173,7 @@ function hasImage(value): boolean {
   return ["image", "image_url", "input_image"].includes(value.type) || Object.values(value).some(hasImage);
 }
 
-export function turnHeaders({ model, body }) {
+function turnHeaders(model: Model | null, body): [string, string][] {
   const byUser = startedByUser(body);
   const sent: [string, string][] = [
     ["x-initiator", byUser ? "user" : "agent"],
@@ -215,7 +214,7 @@ function messagesShape(body, caps, effort: string, limit: (asked: unknown, fallb
   }
 }
 
-export function shape({ model, body, effort, intent }) {
+function shape(model: any, body, effort: string, intent) {
   const caps = model?.capabilities ?? {};
   const limit = (asked: unknown, fallback: number) => {
     const most = typeof caps.max_output_tokens === "number" ? caps.max_output_tokens : fallback;
@@ -238,6 +237,30 @@ export function shape({ model, body, effort, intent }) {
   return body;
 }
 
+const hooks = (ctx) => ({
+  codec: (model: Model | null) => CODECS[wireOf(model)],
+  path: (_config: Config, model: Model | null) => PATHS[wireOf(model)] ?? "/",
+  headers: (config: Config) => headers({ config }, ctx),
+  shape,
+  turnHeaders,
+});
+
+export function encode(input: EncodeInput, ctx) {
+  const encoded = encodeWith(hooks(ctx), input);
+  return { ...encoded, state: { ...encoded.state, codec: wireOf(input.model) } };
+}
+
+export const frame = (input) => frameWith(CODECS[input?.state?.codec] ?? CHAT, input);
+
+function refused(status: number, text: string): Refusal {
+  const found = RESPONSES.classify(status, text);
+  if (found.kind !== "provider") return found;
+  const chat = CHAT.classify(status, text);
+  return chat.kind === "too_long" ? chat : found;
+}
+
+export const classify = (input) => classifyWith({ ...RESPONSES, classify: refused }, input);
+
 export const catalog = ({ config }: { config: Config }, ctx) => get(config, ctx.config.api, headers({ config }, ctx), "/models");
 
 function modelOf(ctx, item): Model | null {
@@ -253,7 +276,7 @@ function modelOf(ctx, item): Model | null {
   found.window = positive(limits.max_context_window_tokens);
   const levels = Array.isArray(supports.reasoning_effort) ? supports.reasoning_effort.filter((each) => typeof each === "string") : [];
   found.capabilities = capabilities({
-    reasoning: levels.length > 0 || supports.reasoning_effort === true || supports.thinking === true || (positive(supports.max_thinking_budget) ?? 0) > 0,
+    reasoning: levels.length > 0 || supports.reasoning_effort === true || supports.thinking === true || supports.adaptive_thinking === true || (positive(supports.max_thinking_budget) ?? 0) > 0,
     adaptive_thinking: supports.adaptive_thinking === true,
     max_output_tokens: positive(limits.max_output_tokens),
     reasoning_levels: levels,

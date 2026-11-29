@@ -11,11 +11,11 @@ import {
   header,
   modelOf,
   refreshable,
-  requestShape,
   shipped,
   tokensOf,
   valid,
 } from "./provider.ts";
+import { assistant, encoded, text, user } from "./turn.ts";
 
 const kiro = await shipped("kiro");
 
@@ -38,8 +38,8 @@ const listed = (value: unknown) => kiro.page(configOf(), value).models;
 
 const model = (id: string) => modelOf(`kiro-subscription:${id}`, id);
 
-function sent(chosen: unknown, effort: string) {
-  const body = kiro.shape(chosen, { conversationState: {}, output_config: { effort } }, effort, null);
+function sent(chosen: any, effort: string) {
+  const body = encoded(kiro, { model: chosen.id.split(":").pop(), effort }, chosen, signedIn(ARN)).body;
   expect(body.output_config).toBeUndefined();
   return body.additionalModelRequestFields ?? null;
 }
@@ -74,25 +74,17 @@ describe("kiro", () => {
   });
 
   test("a turn names the bare model and the account", () => {
-    const shaped = requestShape(kiro, null, {
-      conversationState: {
-        currentMessage: { userInputMessage: { modelId: "kiro-subscription:claude-sonnet-4.5" } },
-        history: [{ userInputMessage: { modelId: "kiro-subscription:auto" } }, { assistantResponseMessage: {} }],
-      },
-    });
-    const body = kiro.bind(signedIn(ARN), shaped);
+    const messages = [user(text("a")), assistant(text("b")), user(text("c"))];
+    const body = encoded(kiro, { model: "claude-sonnet-4.5", messages }, null, signedIn(ARN)).body;
     expect(body.conversationState.currentMessage.userInputMessage.modelId).toBe("claude-sonnet-4.5");
-    expect(body.conversationState.history[0].userInputMessage.modelId).toBe("auto");
+    expect(body.conversationState.history[0].userInputMessage.modelId).toBe("claude-sonnet-4.5");
+    expect(body.conversationState.history[0].userInputMessage.origin).toBe("KIRO_CLI");
     expect(body.profileArn).toBe(ARN);
     expect(body.conversationState.currentMessage.userInputMessage.origin).toBe("KIRO_CLI");
   });
 
   test("a turn asks a thinking model for its effort beside the conversation", () => {
-    const turn = (chosen: any, effort: string) =>
-      requestShape(kiro, chosen, {
-        conversationState: { currentMessage: { userInputMessage: { modelId: chosen.id } } },
-        output_config: { effort },
-      });
+    const turn = (chosen: any, effort: string) => encoded(kiro, { model: chosen.id.split(":").pop(), effort }, chosen, signedIn(ARN)).body;
     const body = turn(model("claude-opus-4.6"), "xhigh");
     expect(body.additionalModelRequestFields).toEqual({ output_config: { effort: "high" } });
     expect(body.output_config).toBeUndefined();
@@ -193,7 +185,8 @@ describe("kiro", () => {
 
   test("models without effort controls get no extra fields", () => {
     for (const id of ["claude-sonnet-4.5", "claude-haiku-4.5", "auto", "glm-5", "claude-opus-4.1"]) expect(sent(model(id), "high")).toBeNull();
-    expect(kiro.shape(null, { output_config: { effort: "high" } }, "high", null)).toEqual({});
+    const unchosen = encoded(kiro, { effort: "high" }, null, signedIn(ARN)).body;
+    expect([unchosen.output_config, unchosen.additionalModelRequestFields]).toEqual([undefined, undefined]);
   });
 
   test("the known claude families read their version", () => {
@@ -268,18 +261,16 @@ describe("kiro", () => {
 
 describe("kiro client", () => {
   const key = () => configOf({ auth: { access_token: "tok-1", refresh_token: "ref-1", account_id: ARN, expires_at: "2099-01-01T00:00:00Z" } });
-  const turn = (modelId: string) => ({
-    conversationState: { currentMessage: { userInputMessage: { content: "Help the user.\n\nhello", modelId } }, history: [] },
-  });
-
   test("a turn goes to the profile's runtime and folds the tool call", () => {
     const config = key();
-    expect(`${baseOf(kiro, config)}${kiro.path(config)}`).toBe("https://runtime.eu-central-1.kiro.dev/");
-    const headers = kiro.headers(config);
+    const sent = encoded(kiro, { model: "claude-haiku-4.5" }, null, config);
+    expect(sent.url).toBe("https://runtime.eu-central-1.kiro.dev/");
+    expect(sent.framing).toBe("binary");
+    const headers = sent.headers;
     expect(header(headers, "authorization")).toBe("Bearer tok-1");
     expect(header(headers, "x-amz-target")).toBe(CHAT);
     expect(header(headers, "content-type")).toBe("application/x-amz-json-1.0");
-    const body = kiro.bind(config, requestShape(kiro, null, turn("kiro-subscription:claude-haiku-4.5")));
+    const body = sent.body;
     expect(body.profileArn).toBe(ARN);
     expect(body.conversationState.currentMessage.userInputMessage.modelId).toBe("claude-haiku-4.5");
     expect(body.conversationState.currentMessage.userInputMessage.content).toBe("Help the user.\n\nhello");

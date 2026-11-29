@@ -1,6 +1,8 @@
 import type { ConfigSchema } from "sdk/providers/index.ts";
 import { type Config, type Model, type Tokens, API_KEY, apiKeyConfig, baseOf, apiKeyWay, keyed, browser, callback, capabilities, form, formRequest, instant, invalid, number, option, parsed, positive, refreshable, standard, unauthorized, window, words } from "sdk/providers/index.ts";
 import { VERTEX } from "../prices/vertex.ts";
+import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
+import { CLOUD_CODE } from "../wires/cloud_code.ts";
 import { PRICE_DATE } from "../prices/date.ts";
 import { GEMINI_API, GEMINI_PRICE_DATE } from "../prices/gemini.ts";
 
@@ -35,8 +37,7 @@ export function provider() {
     rank: 80,
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_0009",
     window: 200_000,
-    wire: "cloud_code",
-    path: "/v1internal:streamGenerateContent?alt=sse",
+    framing: "sse",
     servesAll: true,
     prices: VERTEX,
     priceDate: PRICE_DATE,
@@ -103,12 +104,14 @@ export const headers = ({ config }: { config: Config }, ctx) => (keyed(config) ?
 
 const modelName = (body) => String(body?.model ?? "").split(":").pop() ?? "";
 
-export function path({ config, body }: { config: Config; body: Record<string, unknown> }) {
-  if (!keyed(config)) return "";
+const PATH = "/v1internal:streamGenerateContent?alt=sse";
+
+function path(config: Config, body: Record<string, unknown>) {
+  if (!keyed(config)) return PATH;
   return `/models/${encodeURIComponent(modelName(body))}:streamGenerateContent?alt=sse`;
 }
 
-export function bind({ config, body }: { config: Config; body: Record<string, unknown> }) {
+function bind(config: Config, body: Record<string, unknown>) {
   if (!keyed(config)) {
     body.project = config.auth?.account_id ?? "";
     return body;
@@ -158,7 +161,7 @@ function thinking(name: string, level: string, generation: { maxOutputTokens: nu
   }
 }
 
-export function shape({ body, effort }) {
+function shape(body, effort: string) {
   const inner = body.request ?? {};
   const name = String(body.model ?? "").split(":").pop() ?? "";
   const generation = { maxOutputTokens: Number(inner.generationConfig?.maxOutputTokens ?? 0) };
@@ -171,6 +174,20 @@ export function shape({ body, effort }) {
   body.requestId = `agent-${body.requestId}`;
   return body;
 }
+
+const hooks = (ctx) => ({
+  codec: () => CLOUD_CODE,
+  path: (config: Config, _model: unknown, body) => path(config, body),
+  headers: (config: Config) => headers({ config }, ctx),
+  shape: (_model: unknown, body, effort: string) => shape(body, effort),
+  bind,
+});
+
+export const encode = (input: EncodeInput, ctx) => encodeWith(hooks(ctx), input);
+
+export const frame = (input) => frameWith(CLOUD_CODE, input);
+
+export const classify = (input) => classifyWith(CLOUD_CODE, input);
 
 export const retriesAfterRefresh =({ status }: { status: number }) => status === 401;
 

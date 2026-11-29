@@ -10,7 +10,6 @@ import {
   type Tokens,
   accessToken,
   bearer,
-  cacheKey,
   capabilities,
   chosen,
   formRequest,
@@ -34,6 +33,8 @@ import {
   window,
 } from "sdk/providers/index.ts";
 import { XAI } from "../prices/xai.ts";
+import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
+import { RESPONSES, cacheKey } from "../wires/responses.ts";
 import { PRICE_DATE } from "../prices/date.ts";
 
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -64,8 +65,7 @@ export function provider() {
     rank: 60,
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_0008",
     window: 500_000,
-    wire: "responses",
-    path: "/responses",
+    framing: "sse",
     prices: XAI,
     priceDate: PRICE_DATE,
     owns: ["grok"],
@@ -74,8 +74,6 @@ export function provider() {
     dataHandling: { training: "unknown", retention: "unknown" },
   };
 }
-
-export const webSearch = () => ({ type: "web_search" });
 
 export function check({ config }: { config: Config }) {
   if (keyed(config)) return;
@@ -124,7 +122,7 @@ function known(id: string): string[] {
   return extra ? ["low", "medium", "high", "xhigh"] : ["low", "medium", "high"];
 }
 
-export function shape({ model, body, effort, intent }) {
+function shape(model, body, effort: string, intent) {
   cacheKey(body, intent);
   const caps = chosen(model, body);
   const name = typeof body.model === "string" ? body.model : "";
@@ -136,6 +134,20 @@ export function shape({ model, body, effort, intent }) {
   body.reasoning = { effort: nearest(offered.length === 0 ? known(name) : offered, effort) };
   return body;
 }
+
+const hooks = {
+  codec: () => RESPONSES,
+  path: () => "/responses",
+  headers: (config: Config) => headers({ config }),
+  shape,
+  webSearch: () => ({ type: "web_search" }),
+};
+
+export const encode = (input: EncodeInput) => encodeWith(hooks, input);
+
+export const frame = (input) => frameWith(RESPONSES, input);
+
+export const classify = (input) => classifyWith(RESPONSES, input);
 
 export function limits({ config }: { config: Config }, ctx) {
   if (keyed(config)) return null;

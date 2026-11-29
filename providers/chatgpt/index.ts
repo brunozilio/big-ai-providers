@@ -1,4 +1,5 @@
 import type { ConfigSchema } from "sdk/providers/index.ts";
+import { spanned } from "../wires/windows.ts";
 import {
   type Config,
   API_KEY,
@@ -11,7 +12,6 @@ import {
   after,
   bearer,
   browser,
-  cacheKey,
   chosen,
   callback,
   claims,
@@ -23,22 +23,22 @@ import {
   items,
   jsonHeaders,
   lasting,
-  levels,
-  model,
   number,
   parsed,
   reasoning,
   unoffered,
   refreshable,
   remove,
-  span,
   standard,
   text,
   titled,
   unauthorized,
   window,
 } from "sdk/providers/index.ts";
+import { levels, model } from "../wires/catalog.ts";
 import { OPENAI } from "../prices/openai.ts";
+import { type EncodeInput, classifyWith, encodeWith, frameWith, toolsInConversation } from "../wires/common.ts";
+import { RESPONSES, cacheKey } from "../wires/responses.ts";
 import { PRICE_DATE } from "../prices/date.ts";
 
 const USAGE = "/wham/usage";
@@ -74,8 +74,7 @@ export function provider() {
     rank: 40,
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_0004",
     window: 400_000,
-    wire: "responses",
-    path: "/responses",
+    framing: "sse",
     prices: OPENAI,
     priceDate: PRICE_DATE,
     searchPrice: 0.01,
@@ -86,10 +85,6 @@ export function provider() {
     dataHandling: { training: "unknown", retention: "unknown" },
   };
 }
-
-export const webSearch = () => ({ type: "web_search" });
-
-export const toolsInConversation = ({ name }: { name: string }, ctx) => ctx.models.toolsInConversation({ name });
 
 export function check({ config }: { config: Config }) {
   if (keyed(config)) return;
@@ -136,7 +131,7 @@ export function headers({ config }: { config: Config }, ctx) {
   return sent;
 }
 
-export function turnHeaders({ body }) {
+function turnHeaders(_model: unknown, body): [string, string][] {
   return typeof body?.prompt_cache_key === "string" ? [["session_id", body.prompt_cache_key]] : [];
 }
 
@@ -148,7 +143,7 @@ const LEVELS = ["low", "medium", "high", "xhigh"];
 const owned = (slug: string) => slug.startsWith("gpt-") || ["o1", "o3", "o4"].some((prefix) => slug.startsWith(prefix));
 const reasons = (slug: string) => owned(slug) && REASONING.some((prefix) => slug.toLowerCase().startsWith(prefix));
 
-export function shape({ model, body, effort, intent }, ctx) {
+function shape(ctx, model, body, effort: string, intent) {
   cacheKey(body, intent);
   body.instructions = `${ctx.config.instructions}\n\n${typeof body.instructions === "string" ? body.instructions : ""}`;
   body.text = { verbosity: "medium" };
@@ -160,12 +155,29 @@ export function shape({ model, body, effort, intent }, ctx) {
   return body;
 }
 
-export function bind({ config, body }: { config: Config; body: Record<string, unknown> }, ctx) {
+function bind(ctx, config: Config, body: Record<string, unknown>) {
   if (!keyed(config) || typeof body.instructions !== "string") return body;
   const opening = `${ctx.config.instructions}\n\n`;
   if (body.instructions.startsWith(opening)) body.instructions = body.instructions.slice(opening.length);
   return body;
 }
+
+const hooks = (ctx) => ({
+  codec: () => RESPONSES,
+  path: () => "/responses",
+  headers: (config: Config) => headers({ config }, ctx),
+  shape: (model, body, effort: string, intent) => shape(ctx, model, body, effort, intent),
+  bind: (config: Config, body) => bind(ctx, config, body),
+  turnHeaders,
+  webSearch: () => ({ type: "web_search" }),
+  inConversation: toolsInConversation,
+});
+
+export const encode = (input: EncodeInput, ctx) => encodeWith(hooks(ctx), input);
+
+export const frame = (input) => frameWith(RESPONSES, input);
+
+export const classify = (input) => classifyWith(RESPONSES, input);
 
 export function catalog({ config }: { config: Config }, ctx) {
   if (keyed(config)) return get(config, ctx.config.platform_api, jsonHeaders(headers({ config }, ctx)), "/models");
@@ -204,7 +216,7 @@ function limit(ctx, id: string, entry, language: string) {
   const used = number(entry?.used_percent);
   if (used === undefined) return [];
   const seconds = Number.isInteger(entry?.limit_window_seconds) && entry.limit_window_seconds > 0 ? entry.limit_window_seconds : null;
-  const label = seconds === null ? id : span(ctx, seconds, language);
+  const label = seconds === null ? id : spanned(ctx, seconds, language);
   const resets = (Number.isInteger(entry?.reset_at) ? epoch(ctx, entry.reset_at) : null) ?? (Number.isInteger(entry?.reset_after_seconds) ? after(ctx, entry.reset_after_seconds) : null);
   const shaped = window(id, label, used, resets);
   return [seconds === null ? shaped : lasting(ctx, shaped, seconds)];

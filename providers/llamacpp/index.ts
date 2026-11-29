@@ -17,6 +17,9 @@ import {
   words,
 } from "sdk/providers/index.ts";
 
+import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
+import { CHAT } from "../wires/chat.ts";
+
 type File = { name: string; size: number | null };
 type Wanted = { repo: string; quant: string | null };
 type Found = { repo: string; files: File[] };
@@ -69,8 +72,7 @@ export function provider() {
     rank: 95,
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_000b",
     window: 65_536,
-    wire: "chat",
-    path: "/chat/completions",
+    framing: "sse",
     servesAll: true,
     needs: ["local"],
     region: "local",
@@ -98,7 +100,7 @@ export function fields({ language }: { language: string }) {
 
 export const base = (_: unknown, ctx) => ctx.local.endpoint();
 
-export const headers = () => [["accept", "text/event-stream"]];
+export const headers = (): [string, string][] => [["accept", "text/event-stream"]];
 
 export const catalog = (_: unknown, ctx) => ({ url: `${ctx.local.endpoint()}/models`, headers: [["accept", "application/json"]], body: null });
 
@@ -141,7 +143,7 @@ function number(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-export function shape({ body, effort }, ctx) {
+function shape(ctx, body, effort: string) {
   const config = ctx.config;
   const sampling = { temperature: config.temperature, top_p: config.top_p, top_k: config.top_k, min_p: config.min_p };
   for (const [key, value] of Object.entries(sampling)) {
@@ -156,6 +158,19 @@ export function shape({ body, effort }, ctx) {
   };
   return body;
 }
+
+const hooks = (ctx) => ({
+  codec: () => CHAT,
+  path: () => "/chat/completions",
+  headers: () => headers(),
+  shape: (_model: unknown, body, effort: string) => shape(ctx, body, effort),
+});
+
+export const encode = (input: EncodeInput, ctx) => encodeWith(hooks(ctx), input);
+
+export const frame = (input) => frameWith(CHAT, input);
+
+export const classify = (input) => classifyWith(CHAT, input);
 
 export function wanted(raw: unknown): Wanted {
   const typed = text(raw)?.trim() ?? invalid("say which Hugging Face model to run, as owner/repo");

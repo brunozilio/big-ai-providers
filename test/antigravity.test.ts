@@ -11,13 +11,13 @@ import {
   failed,
   header,
   refreshable,
-  requestShape,
   serves,
   shipped,
   tokensOf,
   valid,
   validate,
 } from "./provider.ts";
+import { encoded } from "./turn.ts";
 
 const antigravity = await shipped("antigravity");
 const providers = await all();
@@ -132,13 +132,12 @@ describe("antigravity", () => {
   test("a turn goes to the daily host for the account's project", () => {
     const config = signedIn();
     expect(valid(antigravity, config)).toBe(true);
-    expect(`${baseOf(antigravity, config)}${antigravity.path(config)}`).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse");
-    const headers = antigravity.headers(config);
+    const turn = encoded(antigravity, { model: "gemini-3.8-flash-high" }, null, config);
+    expect(turn.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse");
+    const headers = turn.headers;
     expect(headers).toContainEqual(["authorization", "Bearer a"]);
     expect(headers.some(([name, value]) => name === "user-agent" && value.startsWith("antigravity/hub/"))).toBe(true);
-    const shaped = requestShape(antigravity, null, { model: "antigravity-subscription:gemini-3.8-flash-high", project: "" });
-    const body = antigravity.bind(config, shaped);
-    expect([body.model, body.project]).toEqual(["gemini-3.8-flash-high", "proj-1"]);
+    expect([turn.body.model, turn.body.project]).toEqual(["gemini-3.8-flash-high", "proj-1"]);
   });
 
   test("a credential without a project asks for a new sign-in", () => {
@@ -247,24 +246,12 @@ describe("antigravity", () => {
 
 const READ = { name: "Read", description: "Reads", schema: { type: "object", properties: { file_path: { type: "string" } } } };
 
-const LEVEL: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
-
-function wireBody(model: string, effort: string, tools: boolean, most: number, system = "Help the user.") {
-  const inner: Record<string, unknown> = {
-    contents: [{ role: "user", parts: [{ text: "hello" }] }],
-    generationConfig: { maxOutputTokens: most, thinkingConfig: { includeThoughts: true, thinkingLevel: LEVEL[effort] } },
-    sessionId: "SESSION",
-  };
-  if (system.trim() !== "") inner.systemInstruction = { role: "user", parts: [{ text: system }] };
-  if (tools) inner.tools = [{ functionDeclarations: [{ name: READ.name, description: READ.description, parametersJsonSchema: READ.schema }] }];
-  return { model, project: "", requestId: crypto.randomUUID(), request: inner };
-}
+const turnOf = (model: string, effort: string, tools: boolean, most: number) => ({ model, effort, tools: tools ? [READ] : [], max_tokens: most, conversation: "SESSION" });
 
 const credentials = configOf({ auth: { access_token: "access-1", refresh_token: "refresh-1", account_id: "account-1", expires_at: "2099-01-01T00:00:00Z" } });
 
 function sentAtMost(model: string, effort: string, tools: boolean, most: number) {
-  const shaped = requestShape(antigravity, null, wireBody(`antigravity-subscription:${model}`, effort, tools, most));
-  const body = antigravity.bind(credentials, shaped);
+  const body = encoded(antigravity, turnOf(model, effort, tools, most), null, credentials).body;
   const id: string = body.requestId;
   expect(id.startsWith("agent-")).toBe(true);
   expect(id.slice("agent-".length)).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -361,12 +348,12 @@ describe("antigravity with a gemini api key", () => {
 
   test("a gemini api key streams from the model's own path with the bare request", () => {
     const config = pasted("AIza-1");
-    const shaped = requestShape(antigravity, null, wireBody("antigravity-subscription:model-1", "high", false, 64000));
-    const body = antigravity.bind(config, shaped);
-    expect(`${baseOf(antigravity, config)}${antigravity.path(config, null, shaped)}`).toBe(
+    const turn = encoded(antigravity, turnOf("model-1", "high", false, 64000), null, config);
+    const body = turn.body;
+    expect(turn.url).toBe(
       "https://generativelanguage.googleapis.com/v1beta/models/model-1:streamGenerateContent?alt=sse",
     );
-    const headers = antigravity.headers(config);
+    const headers = turn.headers;
     expect(header(headers, "x-goog-api-key")).toBe("AIza-1");
     expect(header(headers, "authorization")).toBeUndefined();
     for (const absent of ["project", "model", "request", "requestId", "userAgent", "requestType", "sessionId"]) {

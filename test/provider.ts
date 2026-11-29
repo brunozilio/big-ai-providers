@@ -223,25 +223,11 @@ export class Shipped {
     }
   }
 
-  wire(model: unknown = null): string {
-    if (!this.offers("wire")) return this.declared.wire ?? "";
-    const chosen = this.quiet("wire", { model }, "");
-    return chosen === "" ? this.declared.wire ?? "" : chosen;
-  }
   base(config: Record<string, any>): string {
     return this.quiet("base", { config: configOf(config) }, "");
   }
   headers(config: Record<string, any>): [string, string][] {
     return this.quiet("headers", { config: configOf(config) }, []);
-  }
-  path(config: Record<string, any> = {}, model: unknown = null, body: unknown = null): string {
-    if (!this.offers("path")) return this.declared.path ?? "";
-    const chosen = this.quiet("path", { model, config: configOf(config), body }, "");
-    return chosen === "" ? this.declared.path ?? "" : chosen;
-  }
-  shape(model: unknown, body: unknown, effort: string, intent: unknown = null): any {
-    if (!this.offers("shape")) return body;
-    return this.invoke("shape", { model, body, effort, intent });
   }
   catalog(config: Record<string, any>, after = ""): { url: string; headers: [string, string][]; body: string | null } {
     const value = this.quiet<any>("catalog", { config: configOf(config), after }, null);
@@ -273,17 +259,10 @@ export class Shipped {
     else config.method = method.trim();
     return config;
   }
-  bind(config: Record<string, any>, body: unknown): any {
-    if (!this.offers("bind")) return body;
-    return this.quiet("bind", { config: configOf(config), body }, null);
-  }
   handling(name: string): Handling {
     const base = handlingOf(this.declared.region, this.declared.dataHandling);
     if (!this.offers("handling")) return base;
     return over(base, this.quiet<any>("handling", { name }, null));
-  }
-  webSearch(name: string): unknown {
-    return this.quiet("webSearch", { name }, null);
   }
   search(config: Record<string, any>, query: string): any {
     return callOf(this.quiet("search", { config: configOf(config), query }, null));
@@ -299,21 +278,8 @@ export class Shipped {
     if (!this.offers("hits")) throw new Failure("invalid", `${this.name} has no web search of its own`);
     return this.invoke("hits", { value });
   }
-  toolsInConversation(name: string): boolean {
-    return this.quiet("toolsInConversation", { name }, false);
-  }
-  turnHeaders(model: unknown, body: unknown): [string, string][] {
-    return this.quiet("turnHeaders", { model, body }, []);
-  }
   retriesAfterRefresh(status: number): boolean {
     return this.quiet("retriesAfterRefresh", { status }, false);
-  }
-  refusal(status: number, body: string): any {
-    return this.quiet("refusal", { status, body }, null);
-  }
-  frame(state: unknown, frame: unknown): any {
-    if (!this.offers("frame")) throw new Failure("invalid", `${this.name} does not read stream frames`);
-    return this.invoke("frame", { state, frame });
   }
   finish(config: Record<string, any>, models: any[]): any[] {
     if (!this.offers("finish")) return models;
@@ -485,41 +451,6 @@ export function collect(provider: Shipped, config: Record<string, any>, fetch: (
   throw new Failure("invalid", "model pagination page limit exceeded");
 }
 
-const WEB_SEARCH = "web_search";
-
-export function requestShape(provider: Shipped, model: unknown, given: Record<string, any>): any {
-  const body = JSON.parse(JSON.stringify(given));
-  const intent = body.intent ?? null;
-  delete body.intent;
-  if (typeof body.model === "string" && body.model.startsWith(`${provider.id}:`)) body.model = body.model.slice(provider.id.length + 1);
-  const effort = body.reasoning?.effort ?? body.output_config?.effort ?? body.request?.generationConfig?.thinkingConfig?.thinkingLevel ?? "medium";
-  const named = typeof body.model === "string" ? body.model : "";
-  const native = provider.webSearch(named);
-  if (native !== null && Array.isArray(body.tools)) {
-    const found = body.tools.findIndex((tool) => tool?.name === WEB_SEARCH || tool?.function?.name === WEB_SEARCH);
-    if (found >= 0) {
-      const replaced: Record<string, unknown> = { ...(native as object) };
-      if (body.tools[found].cache_control !== undefined) replaced.cache_control = body.tools[found].cache_control;
-      body.tools[found] = replaced;
-    }
-  }
-  if (!provider.toolsInConversation(named)) intoTools(body);
-  return provider.shape(model, body, effort, intent);
-}
-
-function intoTools(body: Record<string, any>): void {
-  if (!Array.isArray(body.input)) return;
-  const added: unknown[] = [];
-  body.input = body.input.filter((item) => {
-    if (item?.type !== "additional_tools") return true;
-    added.push(...(Array.isArray(item.tools) ? item.tools : []));
-    return false;
-  });
-  if (added.length === 0) return;
-  if (!Array.isArray(body.tools)) body.tools = [];
-  body.tools.push(...added);
-}
-
 export const PERSON = "person";
 export const SERVICE = "service";
 
@@ -593,31 +524,26 @@ export function efforts(model: any): string[] {
   const caps = model?.capabilities;
   if (!caps) return [];
   if (Array.isArray(caps.reasoning_levels) && caps.reasoning_levels.length > 0) return EFFORTS.filter((level) => caps.reasoning_levels.includes(level));
-  return caps.reasoning || caps.adaptive_thinking ? [...EFFORTS] : [];
+  return caps.reasoning ? [...EFFORTS] : [];
 }
 
 export type Rates = { input: number; output: number; cache_read: number; cache_write: number };
 
 const priceKey = (name: string) => bareName(name).replace(/[^A-Za-z0-9]/g, "_").toLowerCase();
 
-function* names(model: string): Generator<string> {
+export function priceName(provider: Shipped, model: string): string {
+  const prefixes: string[] = (provider.declared.pricePrefixes ?? []).filter((prefix) => prefix !== "");
   let name = bareName(model);
-  yield name;
-  for (;;) {
-    const at = name.indexOf(".");
-    if (at < 0 || !/^[A-Za-z]*$/.test(name.slice(0, at))) return;
-    name = name.slice(at + 1);
-    yield name;
+  for (let found = prefixes.find((prefix) => name.startsWith(prefix)); found; found = prefixes.find((prefix) => name.startsWith(prefix))) {
+    name = name.slice(found.length);
   }
+  return name;
 }
 
 export function priceOf(provider: Shipped, model: string): any {
   const listed = Object.entries(provider.prices).map(([name, price]) => [priceKey(name), price] as const);
-  for (const name of names(model)) {
-    const found = listed.find(([known]) => known === priceKey(name));
-    if (found) return found[1];
-  }
-  return undefined;
+  const found = listed.find(([known]) => known === priceKey(priceName(provider, model)));
+  return found?.[1];
 }
 
 const micro = (usd: number) => Math.round(usd * 1_000_000);

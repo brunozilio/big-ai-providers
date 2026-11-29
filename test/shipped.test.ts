@@ -22,6 +22,7 @@ import {
   all,
   valid,
 } from "./provider.ts";
+import { encoded } from "./turn.ts";
 
 const providers = await all();
 const provider = (id: string) => {
@@ -32,7 +33,7 @@ const provider = (id: string) => {
 
 const REMOTE = ["claude-subscription", "openai-subscription", "grok-subscription", "copilot-subscription", "kiro-subscription", "antigravity-subscription"];
 
-const WIRES = ["chat", "messages", "responses", "event_stream", "cloud_code", "socket"];
+const FRAMINGS = ["sse", "ndjson", "binary", "raw"];
 
 describe("the shipped providers", () => {
   test("the folders with an index are these, in this order", () => {
@@ -64,8 +65,12 @@ describe("the shipped providers", () => {
     expect(providers.every((known) => known.slot > 0n && known.rank > 0)).toBe(true);
   });
 
-  test("every provider speaks a wire the engine has", () => {
-    for (const known of providers) expect(WIRES).toContain(known.wire());
+  test("every provider encodes its own turns and reads its own stream", () => {
+    for (const known of providers) {
+      expect(["encode", "frame", "classify"].every((name) => known.offers(name))).toBe(true);
+      expect(FRAMINGS).toContain(known.framing);
+      for (const gone of ["wire", "shape", "bind", "path", "turnHeaders", "webSearch", "toolsInConversation", "refusal"]) expect(known.offers(gone)).toBe(false);
+    }
   });
 
   test("no shipped provider gets a platform section and each declares its own", () => {
@@ -99,10 +104,17 @@ describe("the shipped providers", () => {
     const claude = provider("claude-subscription");
     const filtering = { type: "web_search_20260209", name: "web_search" };
     const basic = { type: "web_search_20250305", name: "web_search" };
-    for (const model of ["claude-opus-5-5", "claude-sonnet-4-6", "claude-fable-5-1", "claude-opus-4-6"]) expect(claude.webSearch(model)).toEqual(filtering);
-    for (const model of ["claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-4-5"]) expect(claude.webSearch(model)).toEqual(basic);
-    for (const id of ["openai-subscription", "grok-subscription"]) expect(provider(id).webSearch("any")).toEqual({ type: "web_search" });
-    for (const id of ["copilot-subscription", "antigravity-subscription"]) expect(provider(id).webSearch("claude-opus-5-5")).toBeNull();
+    const search = { name: "WebSearch", description: "Searches", schema: { type: "object" } };
+    const tools = (id: string, model: string) => {
+      const body = encoded(provider(id), { model, tools: [search] }, null, configOf({ api_key: "k", auth: { access_token: "k", account_id: "arn:p" } })).body;
+      return body.tools ?? body.request?.tools ?? body.conversationState?.currentMessage?.userInputMessage?.userInputMessageContext?.tools;
+    };
+    const cached = { type: "ephemeral", ttl: "5m" };
+    for (const model of ["claude-opus-5-5", "claude-sonnet-4-6", "claude-fable-5-1", "claude-opus-4-6"]) expect(tools("claude-subscription", model)).toEqual([{ ...filtering, cache_control: cached }]);
+    for (const model of ["claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-4-5"]) expect(tools("claude-subscription", model)).toEqual([{ ...basic, cache_control: cached }]);
+    for (const id of ["openai-subscription", "grok-subscription"]) expect(tools(id, "any")).toEqual([{ type: "web_search" }]);
+    expect(tools("copilot-subscription", "claude-opus-5-5")[0].function.name).toBe("WebSearch");
+    expect(tools("antigravity-subscription", "claude-opus-5-5")[0].functionDeclarations[0].name).toBe("WebSearch");
   });
 
   test("a provider that declares no holder or ways takes no pasted credential", () => {

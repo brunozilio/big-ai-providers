@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { FakeHost, all, collect, configOf, serves, shipped } from "./provider.ts";
+import { encoded } from "./turn.ts";
 
 const ENDPOINT = "http://127.0.0.1:8080/v1";
 const llamacpp = await shipped("llamacpp", { endpoint: ENDPOINT });
@@ -24,7 +25,8 @@ const siblings = (names: [string, number][]) => ({ siblings: names.map(([rfilena
 
 describe("llamacpp", () => {
   test("llamacpp declares a local chat wire and asks only for a model", () => {
-    expect([llamacpp.id, llamacpp.wire(), llamacpp.path()]).toEqual(["llamacpp-local", "chat", "/chat/completions"]);
+    const sent = encoded(llamacpp, { model: "o/r/M.gguf" });
+    expect([llamacpp.id, sent.url, sent.framing]).toEqual(["llamacpp-local", `${ENDPOINT}/chat/completions`, "sse"]);
     expect(llamacpp.needs).toEqual(["local"]);
     expect(serves(providers, llamacpp, "anything/at-all.gguf")).toBe(true);
     expect(llamacpp.fields("pt-BR").map((field) => field.name)).toEqual(["model"]);
@@ -104,12 +106,12 @@ describe("llamacpp", () => {
   });
 
   test("a turn carries the formats, the context and the effort switches", () => {
-    const body = llamacpp.shape(null, { model: "o/r/M.gguf", messages: [], temperature: 0.2 }, "low");
-    expect(body.temperature).toBe(0.2);
+    const body = encoded(llamacpp, { model: "o/r/M.gguf", effort: "low" }).body;
+    expect(body.temperature).toBe(0.6);
     expect(body.top_k).toBe(20);
     expect(body.local.context).toBe(65_536);
     expect(body.local.template_kwargs).toEqual({ enable_thinking: true, reasoning_effort: "low" });
     expect(body.local.formats[0].call.format).toBe("xml");
-    expect(llamacpp.shape(null, body, "none").local.template_kwargs).toEqual({ enable_thinking: false });
+    expect(encoded(llamacpp, { effort: "high" }).body.local.template_kwargs).toEqual({ enable_thinking: true, reasoning_effort: "xhigh" });
   });
 });

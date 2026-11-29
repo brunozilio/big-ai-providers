@@ -13,11 +13,11 @@ import {
   modelOf,
   needsRefresh,
   parse,
-  requestShape,
   shipped,
   tokensOf,
   valid,
 } from "./provider.ts";
+import { assistant, call, encoded as encodedTurn, result, text, user } from "./turn.ts";
 
 const chatgpt = await shipped("chatgpt");
 
@@ -33,8 +33,9 @@ const shown = (usage: any) => usage.windows.map((window) => [window.id, window.l
 
 describe("chatgpt", () => {
   test("a conversation's cache key also names its session", () => {
-    expect(chatgpt.turnHeaders(null, { prompt_cache_key: "c-1", input: [] })).toEqual([["session_id", "c-1"]]);
-    expect(chatgpt.turnHeaders(null, { input: [] })).toEqual([]);
+    const config = configOf({ auth: bearer("a", { account_id: "acct" }) });
+    expect(encodedTurn(chatgpt, { intent: { cache: "short", priority: "now", key: "c-1" } }, null, config).headers).toContainEqual(["session_id", "c-1"]);
+    expect(encodedTurn(chatgpt, { intent: { cache: "short", priority: "now" } }, null, config).headers.some(([name]) => name === "session_id")).toBe(false);
   });
 
   test("the account comes from any of the three claims", () => {
@@ -82,13 +83,8 @@ describe("chatgpt", () => {
   });
 
   test("codex gets its instructions, effort and no strict tools", () => {
-    const body = requestShape(chatgpt, null, {
-      model: "openai-subscription:gpt-5",
-      instructions: "be brief",
-      reasoning: { effort: "max" },
-      tool_choice: "auto",
-      tools: [{ name: "t", strict: true }],
-    });
+    const tools = [{ name: "t", description: "", schema: {} }];
+    const body = encodedTurn(chatgpt, { model: "gpt-5", system: "be brief", effort: "max", tools }, null, configOf({ auth: bearer("a", { account_id: "acct" }) })).body;
     expect(body.instructions.startsWith(CODEX)).toBe(true);
     expect(body.instructions.endsWith("be brief")).toBe(true);
     expect(body.reasoning).toEqual({ effort: "xhigh", summary: "auto" });
@@ -126,9 +122,14 @@ describe("chatgpt", () => {
   });
 
   test("openai's own providers keep tools a search loaded in the conversation", () => {
-    const body = { model: "gpt-5.6-sol", tools: [], input: [{ type: "additional_tools", role: "developer", tools: [{ name: "a" }] }] };
-    expect(requestShape(chatgpt, null, body).input[0].type).toBe("additional_tools");
-    expect(requestShape(chatgpt, null, { ...body, model: "gpt-5" }).tools).toEqual([{ name: "a" }]);
+    const loaded = `Loaded; call them from now on:\n${JSON.stringify([{ name: "a" }])}`;
+    const messages = [user(text("go")), assistant(call("s1", "ToolSearch", {})), user(result("s1", loaded))];
+    const tools = [{ name: "ToolSearch", description: "", schema: {} }, { name: "a", description: "", schema: {} }];
+    const body = (model: string) => encodedTurn(chatgpt, { model, messages, tools }, null, configOf({ auth: bearer("x", { account_id: "acct" }) })).body;
+    expect(body("gpt-5.6-sol").input.map((item) => item.type)).toContain("additional_tools");
+    expect(body("gpt-5.6-sol").tools.map((tool) => tool.name)).toEqual(["ToolSearch"]);
+    expect(body("gpt-5").input.map((item) => item.type)).not.toContain("additional_tools");
+    expect(body("gpt-5").tools.map((tool) => tool.name)).toEqual(["ToolSearch", "a"]);
   });
 
   test("both windows are named by their length and reset at their epoch", () => {
@@ -178,23 +179,15 @@ describe("chatgpt client", () => {
   const token = (account: string) => `e30.${encoded({ "https://api.openai.com/auth": { chatgpt_account_id: account } })}.sig`;
   const credentials = (expiresAt = "2099-01-01T00:00:00Z") =>
     configOf({ auth: { access_token: token("account-1"), refresh_token: "refresh-1", account_id: "account-1", expires_at: expiresAt } });
-  const turn = (model: string, intent: unknown = null) => ({
-    model,
-    instructions: "Help the user.",
-    input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }],
-    tools: [],
-    reasoning: { effort: "high", summary: "auto" },
-    store: false,
-    stream: true,
-    ...(intent === null ? {} : { intent }),
-  });
+  const turn = (model: string, intent: Record<string, unknown> = {}, chosen: unknown = null, config = credentials()) =>
+    encodedTurn(chatgpt, { model, effort: "high", intent: { cache: "short", priority: "now", ...intent } }, chosen, config);
 
   test("a turn goes to the codex backend for the account", () => {
     const config = credentials();
-    const body = chatgpt.bind(config, requestShape(chatgpt, null, turn("openai-subscription:model-1", { key: "conversation-1" })));
-    const headers = chatgpt.headers(config);
+    const sent = turn("model-1", { key: "conversation-1" }, null, config);
+    const { body, headers } = sent;
     expect(body.model).toBe("model-1");
-    expect(`${baseOf(chatgpt, config)}${chatgpt.path(config)}`).toBe("https://chatgpt.com/backend-api/codex/responses");
+    expect(sent.url).toBe("https://chatgpt.com/backend-api/codex/responses");
     expect(header(headers, "chatgpt-account-id")).toBe("account-1");
     expect(header(headers, "originator")).toBe("codex_cli_rs");
     expect(header(headers, "user-agent")).toBe("codex_cli_rs/0.172.0 (Mac OS 26.2.0; arm64) Apple_Terminal/464");
@@ -204,18 +197,18 @@ describe("chatgpt client", () => {
     expect(body.store).toBe(false);
     expect(body.max_output_tokens).toBeUndefined();
     expect(body.prompt_cache_key).toBe("conversation-1");
-    expect(header(chatgpt.turnHeaders(null, body), "session_id")).toBe("conversation-1");
+    expect(header(headers, "session_id")).toBe("conversation-1");
     expect(body.intent).toBeUndefined();
   });
 
   test("the chosen effort reaches a reasoning model", () => {
     const model = modelOf("openai-subscription:gpt-5.5", "gpt-5.5", { provider: "openai-subscription" });
-    expect(requestShape(chatgpt, model, turn("gpt-5.5")).reasoning.effort).toBe("high");
+    expect(turn("gpt-5.5", {}, model).body.reasoning.effort).toBe("high");
   });
 
   test("an effort outside the catalog fails before sending", () => {
     const model = modelOf("openai-subscription:gpt-test", "Test", { provider: "openai-subscription", capabilities: { reasoning: true, reasoning_levels: ["low"] } });
-    const refused = failed(() => requestShape(chatgpt, model, turn("gpt-test")));
+    const refused = failed(() => turn("gpt-test", {}, model));
     expect(refused.message).toContain("does not support");
   });
 
@@ -278,12 +271,12 @@ describe("chatgpt with an api key", () => {
 
   test("an openai api key speaks the public responses api without the codex headers", () => {
     const config = keyed();
-    const headers = chatgpt.headers(config);
-    expect(`${baseOf(chatgpt, config)}${chatgpt.path(config)}`).toBe("https://api.openai.com/v1/responses");
+    const sent = encodedTurn(chatgpt, { model: "model-1", effort: "high" }, null, config);
+    const headers = sent.headers;
+    expect(sent.url).toBe("https://api.openai.com/v1/responses");
     expect(header(headers, "authorization")).toBe("Bearer sk-proj-1");
     for (const absent of ["chatgpt-account-id", "originator", "openai-beta"]) expect(header(headers, absent)).toBeUndefined();
-    const turn = { model: "openai-subscription:model-1", instructions: "Help the user.", input: [], reasoning: { effort: "high" } };
-    const body = chatgpt.bind(config, requestShape(chatgpt, null, turn));
+    const body = sent.body;
     expect(body.instructions).not.toContain("Codex");
     expect(body.instructions).toContain("Help the user.");
     expect(body.model).toBe("model-1");
