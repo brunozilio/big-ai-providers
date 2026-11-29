@@ -58,6 +58,7 @@ export function provider() {
     id: "grok-subscription",
     name: "Grok Subscription",
     label: "Grok",
+    wayName: { en: "Subscription", es: "Suscripción", pt: "Assinatura" },
     logo: "logo.svg",
     access: "code",
     rank: 60,

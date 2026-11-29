@@ -63,6 +63,7 @@ export function provider() {
     id: "llamacpp-local",
     name: "llama.cpp",
     label: "llama.cpp",
+    wayName: { en: "Local", es: "Local", pt: "Local" },
     logo: "logo.svg",
     access: "code",
     rank: 95,

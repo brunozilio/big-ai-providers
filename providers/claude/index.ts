@@ -75,6 +75,7 @@ export function provider() {
     id: "claude-subscription",
     name: "Claude Subscription",
     label: "Claude",
+    wayName: { en: "Subscription", es: "Suscripción", pt: "Assinatura" },
     logo: "logo.svg",
     access: "browser",
     rank: 20,

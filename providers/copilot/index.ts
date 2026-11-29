@@ -61,6 +61,7 @@ export function provider() {
     id: "copilot-subscription",
     name: "GitHub Copilot Subscription",
     label: "GitHub Copilot",
+    wayName: { en: "Subscription", es: "Suscripción", pt: "Assinatura" },
     logo: "logo.svg",
     access: "code",
     rank: 50,
@@ -93,6 +94,7 @@ export function ways({ language }: { language: string }) {
     {
       key: "github_token",
       holder: "person",
+      name: pick(language, "GitHub token", "Token de GitHub", "Token do GitHub"),
       label: pick(language, "Use a GitHub token", "Usar un token de GitHub", "Usar um token do GitHub"),
       button: pick(language, "Connect", "Conectar", "Conectar"),
       site: "GitHub",

@@ -42,6 +42,7 @@ export function provider() {
     id: ID,
     name: "Kiro Subscription",
     label: "Kiro",
+    wayName: { en: "Subscription", es: "Suscripción", pt: "Assinatura" },
     logo: "logo.svg",
     smallModel: "claude-haiku-4.5",
     access: "browser",

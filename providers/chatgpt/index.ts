@@ -68,6 +68,7 @@ export function provider() {
     id: "openai-subscription",
     name: "ChatGPT Subscription",
     label: "ChatGPT",
+    wayName: { en: "Subscription", es: "Suscripción", pt: "Assinatura" },
     logo: "logo.svg",
     access: "browser",
     rank: 40,

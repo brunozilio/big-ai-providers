@@ -2,6 +2,7 @@ import type { ConfigSchema } from "sdk/providers/index.ts";
 import { type Config, type Model, type Tokens, API_KEY, apiKeyConfig, baseOf, apiKeyWay, keyed, browser, callback, capabilities, form, formRequest, instant, invalid, number, option, parsed, positive, refreshable, standard, unauthorized, window, words } from "sdk/providers/index.ts";
 import { VERTEX } from "../prices/vertex.ts";
 import { PRICE_DATE } from "../prices/date.ts";
+import { GEMINI_API, GEMINI_PRICE_DATE } from "../prices/gemini.ts";
 
 const FREE_TIER = "free-tier";
 const ONBOARD_ATTEMPTS = 10;
@@ -28,6 +29,7 @@ export function provider() {
     id: "antigravity-subscription",
     name: "Antigravity Subscription",
     label: "Antigravity",
+    wayName: { en: "Subscription", es: "Suscripción", pt: "Assinatura" },
     logo: "logo.svg",
     access: "browser",
     rank: 80,
@@ -65,18 +67,22 @@ export function check({ config }: { config: Config }) {
 }
 
 export function ways({ language }: { language: string }) {
+  const usage = { name: "Gemini API", prices: GEMINI_API, priceDate: GEMINI_PRICE_DATE };
   return [
-    apiKeyWay(language, {
-      site: "Google AI Studio",
-      label: ["Use a Gemini API key", "Usar una API key de Gemini", "Usar uma API key do Gemini"],
-      field: ["Gemini API key", "API key de Gemini", "API key do Gemini"],
-      placeholder: "AIza…",
-      help: [
-        "In aistudio.google.com, open API keys and create a key in the organization's Google Cloud project with billing on. It is billed to that project per use, not to a person's subscription.",
-        "En aistudio.google.com, abre API keys y crea una clave en el proyecto de Google Cloud de la organización con facturación activa. Se factura a ese proyecto por uso, no a la suscripción de una persona.",
-        "No aistudio.google.com, abra API keys e crie uma chave no projeto do Google Cloud da organização com faturamento ativo. Ela é cobrada desse projeto por uso, não da assinatura de uma pessoa.",
-      ],
-    }),
+    {
+      ...apiKeyWay(language, {
+        site: "Google AI Studio",
+        label: ["Use a Gemini API key", "Usar una API key de Gemini", "Usar uma API key do Gemini"],
+        field: ["Gemini API key", "API key de Gemini", "API key do Gemini"],
+        placeholder: "AIza…",
+        help: [
+          "In aistudio.google.com, open API keys and create a key in the organization's Google Cloud project with billing on. It is billed to that project per use, not to a person's subscription.",
+          "En aistudio.google.com, abre API keys y crea una clave en el proyecto de Google Cloud de la organización con facturación activa. Se factura a ese proyecto por uso, no a la suscripción de una persona.",
+          "No aistudio.google.com, abra API keys e crie uma chave no projeto do Google Cloud da organização com faturamento ativo. Ela é cobrada desse projeto por uso, não da assinatura de uma pessoa.",
+        ],
+      }),
+      usage,
+    },
   ];
 }
 

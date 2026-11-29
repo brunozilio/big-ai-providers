@@ -401,3 +401,29 @@ describe("antigravity with a gemini api key", () => {
     expect(collect(antigravity, gemini, () => ({ models: [] }))).toHaveLength(0);
   });
 });
+
+describe("the short names of the ways", () => {
+  test("every provider names its main way in each language", () => {
+    for (const provider of providers) {
+      const named = provider.declared.wayName;
+      for (const language of ["en", "es", "pt"]) expect(typeof named?.[language] === "string" && named[language].trim() !== "").toBe(true);
+    }
+  });
+
+  test("a way declared without the SDK helper names itself too", () => {
+    const copilot = providers.find((provider) => provider.folder === "copilot");
+    const ways = copilot?.ways("pt") ?? [];
+    expect(ways.find((way: { key: string }) => way.key === "github_token")?.name).toBe("Token do GitHub");
+  });
+});
+
+describe("the Gemini API key way", () => {
+  test("declares its own usage name, price date and pay-per-use prices", () => {
+    const way = antigravity.ways("en").find((item: { key: string }) => item.key === "api_key");
+    expect(way.usage.name).toBe("Gemini API");
+    expect(way.usage.priceDate).toBe("2026-11-29");
+    expect(way.usage.prices["gemini-2.5-pro"]).toMatchObject({ input: 1.25, output: 10, cacheRead: 0.125 });
+    expect(way.usage.prices["gemini-2.5-pro"].tiers[0]).toMatchObject({ above: 200_000, input: 2.5, output: 15 });
+    expect(way.usage.prices["gemini-3.5-flash-lite"]).toMatchObject({ input: 0.3, output: 2.5, cacheRead: 0.03 });
+  });
+});
