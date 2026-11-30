@@ -1,4 +1,4 @@
-import type { InstallListed, ProviderMachine } from "sdk/machine.ts";
+import type { InstallListed, ProcessListed, ProviderMachine } from "sdk/machine.ts";
 import { invalid, text } from "sdk/providers/index.ts";
 
 import type { Wanted } from "./huggingface.ts";
@@ -12,6 +12,7 @@ export type Local = {
   received: number;
   total: number | null;
   bytes: number | null;
+  run: "answering" | "running" | "starting" | null;
 };
 
 const PARTS = 2;
@@ -22,7 +23,18 @@ export function repoOf(name: string): Wanted {
   return { repo: `${owner}/${repo}`, quant: rest.join("--") || null };
 }
 
-export function localOf(item: InstallListed): Local {
+function runOf(process: ProcessListed | undefined): Local["run"] {
+  if (process?.state === "starting") return "starting";
+  if (process?.state !== "running") return null;
+  return process.busy ? "answering" : "running";
+}
+
+export function localsOf(ctx: ProviderMachine, models: InstallListed[]): Local[] {
+  const processes = ctx.process.list() ?? [];
+  return models.map((item) => localOf(item, processes.find((process) => process.key === item.name)));
+}
+
+export function localOf(item: InstallListed, process?: ProcessListed): Local {
   const parts = item.name.split("--");
   const name = parts.length > PARTS ? parts.slice(PARTS).join(" ") : (parts[1] ?? item.name);
   const bytes = item.files.reduce((sum, file) => sum + Number(file.bytes || 0), 0);
@@ -35,6 +47,7 @@ export function localOf(item: InstallListed): Local {
     received: item.received,
     total: item.total,
     bytes: item.state === "installed" && bytes > 0 ? bytes : item.total,
+    run: item.state === "installed" ? runOf(process) : null,
   };
 }
 

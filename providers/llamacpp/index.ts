@@ -22,7 +22,7 @@ import {
 import { type EncodeInput, classifyWith, encodeWith, fail, frameWith } from "../wires/common.ts";
 import { CHAT } from "../wires/chat.ts";
 import { type Wanted, authorization, signedIn, wanted, whoami } from "../hub/huggingface.ts";
-import { localOf, removed, repoOf } from "../hub/locals.ts";
+import { localsOf, removed, repoOf } from "../hub/locals.ts";
 import { withTextCalls } from "./calls.ts";
 
 export { refresh, tokens, wanted } from "../hub/huggingface.ts";
@@ -117,7 +117,7 @@ export function modelFile(item: Listed): string | null {
   return parts.find((path) => !PART.test(path)) ?? parts.find((path) => Number(path.match(PART)?.[1]) === 1) ?? null;
 }
 
-export const locals = (_: unknown, ctx: ProviderMachine) => listed(ctx).map(localOf);
+export const locals = (_: unknown, ctx: ProviderMachine) => localsOf(ctx, listed(ctx));
 
 export const removeLocal = ({ key }: { key: unknown }, ctx: ProviderMachine) => removed(ctx, listed(ctx), key);
 

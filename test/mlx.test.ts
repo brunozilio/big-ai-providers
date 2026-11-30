@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
-import { repoOf } from "../providers/hub/locals.ts";
+import { localOf, repoOf } from "../providers/hub/locals.ts";
 import { sha256 } from "../providers/hub/sha256.ts";
 import { chosen, installName, labelOf, runtimeSteps, serverArgs, tierModel } from "../providers/mlx/index.ts";
 import { type Listed, stopAll } from "./host.ts";
@@ -101,6 +101,13 @@ describe("mlx models on this machine", () => {
     (mlx as any).invoke("resumeLocal", { key: "orca--M--M-16GB", config: { auth: { access_token: "at" } } }, host);
     expect(mlx.state.runs.map((run) => run.name)).toEqual(["orca--M--M-16GB"]);
     expect(host.opened).toEqual([]);
+  });
+
+  test("an installed one says whether it runs", () => {
+    const ready = item("o--A", "installed") as any;
+    const run = (state: string, busy = false) => localOf(ready, { key: "o--A", state, busy, unusedMs: 0, port: 1 } as any).run;
+    expect([run("running"), run("running", true), run("starting"), run("failed"), localOf(ready).run]).toEqual(["running", "answering", "starting", null, null]);
+    expect(localOf(item("o--A", "paused") as any, { key: "o--A", state: "running" } as any).run).toBeNull();
   });
 
   test("the repo is read back from the name", () => {

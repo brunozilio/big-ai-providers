@@ -3,7 +3,7 @@ import type { ConfigSchema } from "sdk/providers/index.ts";
 import { type Config, type Model, type TierPick, capabilities, invalid, option, parsed, pick, text, unauthorized, words } from "sdk/providers/index.ts";
 
 import { type Wanted, authorization, signedIn, wanted, whoami } from "../hub/huggingface.ts";
-import { localOf, removed, repoOf } from "../hub/locals.ts";
+import { localsOf, removed, repoOf } from "../hub/locals.ts";
 import { sha256 } from "../hub/sha256.ts";
 import { CHAT } from "../wires/chat.ts";
 import { type EncodeInput, classifyWith, encodeWith, fail, frameWith } from "../wires/common.ts";
@@ -80,7 +80,7 @@ const listed = (ctx: ProviderMachine): Listed[] => (ctx.install.list() ?? []).fi
 
 export const catalog = (_: unknown, ctx: ProviderMachine) => ({ answered: { data: listed(ctx) } });
 
-export const locals = (_: unknown, ctx: ProviderMachine) => listed(ctx).map(localOf);
+export const locals = (_: unknown, ctx: ProviderMachine) => localsOf(ctx, listed(ctx));
 
 export const removeLocal = ({ key }: { key: unknown }, ctx: ProviderMachine) => removed(ctx, listed(ctx), key);
 
