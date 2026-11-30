@@ -169,7 +169,7 @@ describe("llamacpp", () => {
     expect(llamacpp.declared.tierModels).toBeUndefined();
   });
 
-  test("the small tiers take the lightest installed model and the others the heaviest", () => {
+  test("a tier declared light takes the lightest installed model, whatever its name, and the others the heaviest", () => {
     const sized = (name: string, files: [string, number][], state = "installed") =>
       item(name, state, [], { files: files.map(([path, bytes]) => ({ path, bytes })) });
     const listed = {
@@ -182,15 +182,16 @@ describe("llamacpp", () => {
     };
     const models = collect(llamacpp, configOf(), () => listed);
     expect(models.find((model) => model.id.endsWith("o--Big--Q4_0"))?.capabilities.bytes).toBe(80);
-    const picked = (tier: string) => llamacpp.invoke("tierModel", { tier, way: "", models });
-    expect(["small", "explore", "main", "plan"].map(picked)).toEqual([
+    const picked = ([tier, weight]: [string, string | null]) => llamacpp.invoke("tierModel", { tier, weight, way: "", models });
+    const asked: [string, string | null][] = [["small", "light"], ["reviews", "light"], ["main", null], ["small", null]];
+    expect(asked.map(picked)).toEqual([
       "llamacpp-local:o--Tiny--Q4_K_M",
       "llamacpp-local:o--Tiny--Q4_K_M",
       "llamacpp-local:o--Big--Q4_0",
       "llamacpp-local:o--Big--Q4_0",
     ]);
     const downloading = collect(llamacpp, configOf(), () => ({ data: [item("o--A--Q4_0", "installing", [], { received: 1, total: 9 })] }));
-    expect(llamacpp.invoke("tierModel", { tier: "small", way: "", models: downloading })).toBeNull();
+    expect(llamacpp.invoke("tierModel", { tier: "small", weight: "light", way: "", models: downloading })).toBeNull();
   });
 
   test("a turn carries the sampling and the effort switches, and a model not yet downloaded is told", async () => {

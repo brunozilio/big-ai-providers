@@ -140,15 +140,13 @@ export function page({ value }, ctx) {
   return { models, next: null };
 }
 
-const LIGHT = ["small", "explore"];
-
-export function tierModel({ tier, models }: TierPick): string | null {
+export function tierModel({ weight, models }: TierPick): string | null {
   const sized = models
     .filter((model) => model.capabilities?.complete === true)
     .map((model) => ({ id: model.id, bytes: Number(model.capabilities?.bytes) }))
     .filter((model) => Number.isFinite(model.bytes) && model.bytes > 0);
   if (sized.length === 0) return null;
-  const light = LIGHT.includes(tier);
+  const light = weight === "light";
   const best = sized.reduce((kept, model) => ((light ? model.bytes < kept.bytes : model.bytes > kept.bytes) ? model : kept));
   return best.id;
 }
