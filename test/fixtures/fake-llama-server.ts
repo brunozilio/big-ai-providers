@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { appendFileSync } from "node:fs";
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 
 const argv = process.argv.slice(2);
 const given = (name: string) => argv[argv.indexOf(name) + 1] ?? "";
@@ -19,6 +19,21 @@ function answer(body: any): string {
   return pieces.map((content) => chunk({ content })).join("") + chunk({}, "stop") + usage + "data: [DONE]\n\n";
 }
 
+function slowly(text: string): ReadableStream {
+  const half = Math.floor(text.length / 2);
+  const begun = "answering";
+  return new ReadableStream({
+    async start(controller) {
+      writeFileSync(begun, model);
+      controller.enqueue(new TextEncoder().encode(text.slice(0, half)));
+      await Bun.sleep(1500);
+      controller.enqueue(new TextEncoder().encode(text.slice(half)));
+      controller.close();
+      rmSync(begun, { force: true });
+    },
+  });
+}
+
 Bun.serve({
   hostname: "127.0.0.1",
   port,
@@ -28,6 +43,7 @@ Bun.serve({
     if (path === "/v1/chat/completions" && request.method === "POST") {
       const body = await request.json();
       appendFileSync("fake-llama-server.log", `${JSON.stringify(body)}\n`);
+      if (String(body?.messages?.[body.messages.length - 1]?.content ?? "").includes("slow")) return new Response(slowly(answer(body)), { headers: { "content-type": "text/event-stream" } });
       return new Response(answer(body), { headers: { "content-type": "text/event-stream" } });
     }
     return new Response("not found", { status: 404 });

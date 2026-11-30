@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { flush, parsedCall, split } from "../providers/llamacpp/calls.ts";
+import { config } from "../providers/llamacpp/index.ts";
 import { type Listed, stopAll } from "./host.ts";
 import { FakeHost, all, collect, configOf, failed, serves, shipped } from "./provider.ts";
 import { encoded, framesOf, streamed, turnOf } from "./turn.ts";
@@ -238,6 +239,7 @@ describe("llamacpp", () => {
     expect([folded.blocks[2].name, folded.blocks[2].input]).toEqual(["Read", { path: "a.txt", limit: 5 }]);
     expect([folded.stop, folded.usage.input, folded.usage.output]).toEqual(["tool_use", 7, 3]);
     const other = encoded(local, { model: "o--N--Q8_0" });
+    expect(local.state.waited).toEqual([{ key: "o--M--Q4_K_M", unusedMs: 3000, waitMs: 600000 }]);
     expect(other.url).not.toBe(sent.url);
     expect(local.state.started[1].args[1]).toBe(`${folder}/o--N--Q8_0/N-00001-of-00002.gguf`);
     expect(local.state.running.has("o--M--Q4_K_M")).toBe(false);
@@ -246,6 +248,81 @@ describe("llamacpp", () => {
     expect(said.blocks.map((block) => [block.type, block.text])).toEqual([["thinking", "hm"], ["text", "served N-00001-of-00002.gguf"]]);
     const logged = readFileSync(join(folder, "fake-llama-server.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     expect(logged[1].chat_template_kwargs).toEqual({ enable_thinking: true, reasoning_effort: "medium" });
+  });
+});
+
+describe("turns on different models", () => {
+  const M = "o--M--Q4_K_M";
+  const N = "o--N--Q8_0";
+  const until = async (found: () => boolean) => {
+    while (!found()) await Bun.sleep(10);
+  };
+
+  async function two(given: Record<string, unknown> = {}) {
+    const folder = mkdtempSync(join(tmpdir(), "llamacpp-"));
+    folders.push(folder);
+    const fake = new URL("fixtures/fake-llama-server.ts", import.meta.url).pathname;
+    const installs = [item(M, "installed", ["M.Q4_K_M.gguf"]), item(N, "installed", ["N.Q8_0.gguf"])];
+    const local = await shipped("llamacpp", { folder, installs, given: { server: fake, ...given } });
+    started.push(local);
+    local.state.busy = (key) => key === M && existsSync(join(folder, "answering"));
+    const asked = { model: M, messages: [{ role: "user", blocks: [{ type: "text", text: "a slow answer" }] }] };
+    const sent = encoded(local, asked);
+    const first = local.state.running.get(M)!.process;
+    const reading = fetch(sent.url, { method: "POST", body: JSON.stringify(sent.body) }).then((answer) => answer.text());
+    await until(() => local.state.busy(M));
+    const whole = async () => streamed((input) => local.invoke("frame", input), framesOf("sse", await reading), sent.state);
+    return { local, first, whole };
+  }
+
+  const said = (folded) => folded.blocks.map((block) => block.text);
+
+  test("a turn waits for the other model to end its answer and then takes its place", async () => {
+    const { local, first, whole } = await two();
+    const other = encoded(local, { model: N });
+    expect(local.state.busy(M)).toBe(false);
+    const answer = await whole();
+    expect([answer.error, answer.stop, said(answer)]).toEqual([null, "end_turn", ["hm", "served M.Q4_K_M.gguf"]]);
+    await first.exited;
+    expect([...local.state.running.keys()]).toEqual([N]);
+    const plain = await fetch(other.url, { method: "POST", body: JSON.stringify(other.body) });
+    expect(said(streamed((input) => local.invoke("frame", input), framesOf("sse", await plain.text()), other.state))).toEqual(["hm", "served N.Q8_0.gguf"]);
+  }, 20000);
+
+  test("a wait that ends first is told and the busy model answers to the end", async () => {
+    const { local, first, whole } = await two({ busy_seconds: "0" });
+    const refused = failed(() => encoded(local, { model: N }));
+    expect(refused.message).toContain("is still answering");
+    expect(local.state.started).toHaveLength(1);
+    const answer = await whole();
+    expect([first.exitCode, answer.error, said(answer)]).toEqual([null, null, ["hm", "served M.Q4_K_M.gguf"]]);
+  }, 20000);
+
+  test("together, both models answer at once and an unused one still gives way", async () => {
+    const { local, first, whole } = await two({ when_busy: "together" });
+    const other = encoded(local, { model: N });
+    expect(local.state.busy(M)).toBe(true);
+    expect([...local.state.running.keys()].sort()).toEqual([M, N]);
+    const plain = await fetch(other.url, { method: "POST", body: JSON.stringify(other.body) });
+    expect(plain.status).toBe(200);
+    const answer = await whole();
+    expect([first.exitCode, answer.error, said(answer)]).toEqual([null, null, ["hm", "served M.Q4_K_M.gguf"]]);
+    local.state.running.get(M)!.used = 0;
+    encoded(local, { model: N });
+    expect([...local.state.running.keys()]).toEqual([N]);
+  }, 20000);
+
+  test("a host that does not list processes never has another model's server stopped", async () => {
+    const { local, first, whole } = await two();
+    local.state.lists = false;
+    encoded(local, { model: N });
+    expect(local.state.waited).toEqual([]);
+    expect([...local.state.running.keys()].sort()).toEqual([M, N]);
+    expect([first.exitCode, (await whole()).error]).toEqual([null, null]);
+  }, 20000);
+
+  test("when_busy declares its choices and waits unless told otherwise", () => {
+    expect([config.when_busy.choices, config.when_busy.default]).toEqual([["wait", "together"], "wait"]);
   });
 });
 

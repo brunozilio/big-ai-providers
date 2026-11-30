@@ -414,7 +414,7 @@ function limit(name: string, args: any): { found: boolean; value?: unknown } {
 
 export type Listed = { name: string; state: string; reason?: string; received: number; total: number | null; files: { path: string; bytes: number }[] };
 
-export type Running = { process: ReturnType<typeof Bun.spawn>; port: number };
+export type Running = { process: ReturnType<typeof Bun.spawn>; port: number; used: number };
 
 export type Local = {
   provider: string;
@@ -425,10 +425,13 @@ export type Local = {
   which: Record<string, string>;
   running: Map<string, Running>;
   started: any[];
+  busy: (key: string) => boolean;
+  waited: any[];
+  lists: boolean;
 };
 
 export function emptyLocal(provider = "", folder = "/data/plugins/provider"): Local {
-  return { provider, logs: [], folder, installs: [], runs: [], which: {}, running: new Map(), started: [] };
+  return { provider, logs: [], folder, installs: [], runs: [], which: {}, running: new Map(), started: [], busy: () => false, waited: [], lists: true };
 }
 
 export function freePort(): number {
@@ -443,12 +446,13 @@ const answersOk = (port: number, path: string) => Bun.spawnSync(["curl", "-sf", 
 function start(state: Local, args: any) {
   const key = field(args, "key");
   const known = state.running.get(key);
+  if (known) known.used = Date.now();
   if (known && known.process.exitCode === null) return { state: "running", started: false, port: known.port };
   const port = args?.port === true ? freePort() : 0;
   const put = (text: string) => String(text).replaceAll("{port}", String(port));
   const process = Bun.spawn([field(args, "command"), ...(args?.args ?? []).map(put)], { cwd: state.folder, stdout: "ignore", stderr: "ignore" });
   state.started.push(args);
-  state.running.set(key, { process, port });
+  state.running.set(key, { process, port, used: Date.now() });
   const deadline = Date.now() + 1000 * (args?.ready?.seconds ?? 60);
   while (args?.ready?.http && !answersOk(port, args.ready.http)) {
     if (process.exitCode !== null) throw new Error(`${key} stopped before it was ready`);
@@ -461,7 +465,34 @@ function start(state: Local, args: any) {
 function stopped(state: Local, key: string) {
   state.running.get(key)?.process.kill();
   state.running.delete(key);
-  return null;
+  return true;
+}
+
+function stop(state: Local, args: any) {
+  const key = field(args, "key");
+  if (typeof args?.unusedMs !== "number") return stopped(state, key);
+  state.waited.push(args);
+  const deadline = Date.now() + (args.waitMs ?? 0);
+  let busyUntil = 0;
+  for (;;) {
+    const known = state.running.get(key);
+    if (known === undefined) return true;
+    if (state.busy(key)) busyUntil = Date.now();
+    else if (Date.now() - Math.max(known.used, busyUntil) >= args.unusedMs) return stopped(state, key);
+    if (Date.now() >= deadline) return false;
+    Bun.sleepSync(20);
+  }
+}
+
+function list(state: Local) {
+  if (!state.lists) throw new Error("ctx.process.list is not a function");
+  return [...state.running.entries()].map(([key, known]) => ({
+    key,
+    state: known.process.exitCode === null ? "running" : "absent",
+    busy: state.busy(key),
+    unusedMs: Date.now() - known.used,
+    port: known.port,
+  }));
 }
 
 export function stopAll(state: Local) {
@@ -477,7 +508,9 @@ function processCall(state: Local, name: string, args: any): unknown {
     case "process.status":
       return state.running.get(field(args, "key"))?.process.exitCode === null ? "running" : "absent";
     case "process.stop":
-      return stopped(state, field(args, "key"));
+      return stop(state, args);
+    case "process.list":
+      return list(state);
     case "process.output":
       return "";
     default:

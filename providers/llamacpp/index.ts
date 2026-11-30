@@ -39,6 +39,7 @@ const CANDIDATES = 30;
 const TRIED = 6;
 
 const SERVER = "llama-server";
+const JUST_USED = 3000;
 const LOCAL = withTextCalls(CHAT);
 
 export const config: ConfigSchema = {
@@ -56,6 +57,12 @@ export const config: ConfigSchema = {
   build: { default: "", description: "The build to install (e.g. macos-arm64, ubuntu-vulkan-x64, win-cuda-12.4-x64); empty picks the CPU or Metal build for this machine" },
   server_args: { default: "", description: "More llama-server arguments, separated by spaces" },
   idle_minutes: { default: "15", description: "Minutes a model stays loaded with no turn" },
+  when_busy: {
+    default: "wait",
+    choices: ["wait", "together"],
+    description: "What a turn does while another model is answering: wait until it ends, or run both together (needs memory for both)",
+  },
+  busy_seconds: { default: "600", description: "Seconds a turn waits for another model to end its answer" },
   ready_seconds: { default: "600", description: "Seconds a model may take to load" },
 };
 
@@ -207,12 +214,35 @@ export function serverArgs(config, path: string): string[] {
   ];
 }
 
+function running(ctx): { key: string }[] {
+  try {
+    return ctx.process.list() ?? [];
+  } catch {
+    return [];
+  }
+}
+
+const seconds = (value: unknown, otherwise: number) => {
+  const given = Number.parseInt(String(value ?? ""), 10);
+  return Number.isFinite(given) && given >= 0 ? given : otherwise;
+};
+
+function freeOthers(ctx, name: string) {
+  const together = ctx.config.when_busy === "together";
+  const deadline = together ? 0 : 1000 * seconds(ctx.config.busy_seconds, 600);
+  for (const other of running(ctx)) {
+    if (other.key === name) continue;
+    const stopped = ctx.process.stop({ key: other.key, unusedMs: JUST_USED, waitMs: deadline });
+    if (!stopped && !together) fail("overloaded", `${other.key} is still answering; set when_busy = "together" in [llm.llamacpp] to run both`);
+  }
+}
+
 export function served(ctx, model: string): string {
   const name = bareName(model);
   const items = ctx.install.list() ?? [];
   const path = modelPath(ctx, items, name);
   const command = serverProgram(ctx, items);
-  for (const other of items) if (other.name !== name && other.name !== SERVER) ctx.process.stop({ key: other.name });
+  freeOthers(ctx, name);
   const idle = Number.parseInt(ctx.config.idle_minutes, 10);
   const started = ctx.process.start({
     key: name,
