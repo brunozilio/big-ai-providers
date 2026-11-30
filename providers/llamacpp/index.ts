@@ -17,10 +17,12 @@ import {
   words,
 } from "sdk/providers/index.ts";
 
-import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
+import { type EncodeInput, classifyWith, encodeWith, fail, frameWith } from "../wires/common.ts";
 import { CHAT } from "../wires/chat.ts";
+import { withTextCalls } from "./calls.ts";
 
-type File = { name: string; size: number | null };
+type File = { name: string; size: number | null; sha256: string | null };
+type Listed = { name: string; state: string; reason?: string; received: number; total: number | null; files: { path: string; bytes: number }[] };
 type Wanted = { repo: string; quant: string | null };
 type Found = { repo: string; files: File[] };
 
@@ -35,19 +37,8 @@ const QUANT = /[.\-_]((?:I?Q\d[A-Z0-9_]*)|BF16|F16|F32)(?:-\d{5}-of-\d{5})?\.ggu
 const CANDIDATES = 30;
 const TRIED = 6;
 
-const FORMATS = [
-  {
-    when: "<function=",
-    think: { open: "<think>", close: "</think>" },
-    call: { open: "<tool_call>", close: "</tool_call>", format: "xml" },
-  },
-  {
-    when: "<tool_call>",
-    think: { open: "<think>", close: "</think>" },
-    call: { open: "<tool_call>", close: "</tool_call>", format: "json" },
-  },
-  { when: "", think: { open: "<think>", close: "</think>" } },
-];
+const SERVER = "llama-server";
+const LOCAL = withTextCalls(CHAT);
 
 export const config: ConfigSchema = {
   hub: { default: "https://huggingface.co", description: "The model hub" },
@@ -59,6 +50,12 @@ export const config: ConfigSchema = {
   top_k: { default: "20", description: "How many tokens sampling keeps" },
   min_p: { default: "0", description: "The minimum token probability kept" },
   gpu_layers: { description: "How many layers run on the GPU" },
+  server: { default: "", description: "The llama-server to run; empty installs the official build or uses the one on PATH" },
+  releases: { default: "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20", description: "Where the official llama.cpp builds are listed" },
+  build: { default: "", description: "The build to install (e.g. macos-arm64, ubuntu-vulkan-x64, win-cuda-12.4-x64); empty picks the CPU or Metal build for this machine" },
+  server_args: { default: "", description: "More llama-server arguments, separated by spaces" },
+  idle_minutes: { default: "15", description: "Minutes a model stays loaded with no turn" },
+  ready_seconds: { default: "600", description: "Seconds a model may take to load" },
 };
 
 export function provider() {
@@ -75,7 +72,6 @@ export function provider() {
     framing: "sse",
     servesAll: true,
     catalogTiers: true,
-    needs: ["local"],
     region: "local",
     dataHandling: { training: "no", retention: "none" },
   };
@@ -99,33 +95,37 @@ export function fields({ language }: { language: string }) {
   ];
 }
 
-export const base = (_: unknown, ctx) => ctx.local.endpoint();
+export const base = () => "";
 
 export const headers = (): [string, string][] => [["accept", "text/event-stream"]];
 
-export const catalog = (_: unknown, ctx) => ({ url: `${ctx.local.endpoint()}/models`, headers: [["accept", "application/json"]], body: null });
+const listed = (ctx): Listed[] => (ctx.install.list() ?? []).filter((item: Listed) => item.name !== SERVER && item.state !== "absent");
 
-function shown(id: string): boolean {
-  if (!id.toLowerCase().endsWith(".gguf") || /mmproj/i.test(id)) return false;
-  const part = id.match(PART);
-  return !part || Number(part[1]) === 1;
+export const catalog = (_: unknown, ctx) => ({ answered: { data: listed(ctx) } });
+
+const gguf = (path: string) => /\.gguf$/i.test(path) && !/mmproj/i.test(path);
+
+export function modelFile(item: Listed): string | null {
+  const parts = item.files.map((file) => file.path).filter(gguf);
+  return parts.find((path) => !PART.test(path)) ?? parts.find((path) => Number(path.match(PART)?.[1]) === 1) ?? null;
 }
 
-function labelOf(item): string {
-  const file = String(item.id).split("/").pop() ?? item.id;
-  const name = file.replace(PART, ".gguf").replace(/\.gguf$/i, "");
-  if (item.complete) return name;
+export function labelOf(item: Listed): string {
+  const name = item.name.split("--").slice(1).join(" ") || item.name;
+  if (item.state === "installed") return name;
+  if (item.state === "failed") return `${name} (${item.reason ?? "failed"})`;
   const percent = item.total ? Math.floor((100 * item.received) / item.total) : 0;
-  return item.error ? `${name} (${item.error})` : `${name} (${percent}%)`;
+  return `${name} (${percent}%)`;
 }
 
 export function page({ value }, ctx) {
-  const listed = Array.isArray(value?.data) ? value.data : [];
-  const models: Model[] = listed
-    .filter((item) => typeof item?.id === "string" && shown(item.id))
-    .sort((a, b) => Number(Boolean(b.complete)) - Number(Boolean(a.complete)))
+  const items: Listed[] = Array.isArray(value?.data) ? value.data : [];
+  const ready = (item: Listed) => item.state === "installed" && modelFile(item) !== null;
+  const models: Model[] = items
+    .filter((item) => ready(item) || item.state !== "installed")
+    .sort((a, b) => Number(ready(b)) - Number(ready(a)))
     .map((item) => {
-      const model = option(ctx, item.id, labelOf(item));
+      const model = option(ctx, item.name, labelOf(item));
       model.window = Number.parseInt(ctx.config.context, 10) || null;
       model.capabilities = capabilities({ reasoning: true });
       return model;
@@ -151,28 +151,78 @@ function shape(ctx, body, effort: string) {
   for (const [key, value] of Object.entries(sampling)) {
     if (body[key] === undefined && number(value) !== undefined) body[key] = number(value);
   }
-  const layers = number(config.gpu_layers);
-  body.local = {
-    context: Number.parseInt(config.context, 10) || 0,
-    ...(layers === undefined ? {} : { gpu_layers: layers }),
-    formats: FORMATS,
-    template_kwargs: effortOf(String(effort ?? "")),
-  };
+  body.chat_template_kwargs = effortOf(String(effort ?? ""));
   return body;
 }
 
+const bareName = (model: string) => model.slice(model.lastIndexOf(":") + 1);
+
+function serverProgram(ctx, items: Listed[]): string {
+  const chosen = text(ctx.config.server)?.trim();
+  if (chosen) return chosen;
+  const installed = items.find((item) => item.name === SERVER && item.state === "installed");
+  const path = installed?.files.map((file) => file.path).find((file) => /(^|\/)llama-server(\.exe)?$/.test(file));
+  if (path) return `${ctx.install.folder()}/${SERVER}/${path}`;
+  return ctx.process.which({ command: SERVER }) ?? fail("provider", "llama-server is not installed: sign in to llama.cpp again or put llama-server on PATH");
+}
+
+function modelPath(ctx, items: Listed[], name: string): string {
+  const item = items.find((each) => each.name === name);
+  if (item === undefined) return fail("provider", `${name} is not downloaded: sign in to llama.cpp again with this model`);
+  if (item.state === "installing") return fail("overloaded", `${labelOf(item)} is still downloading`);
+  if (item.state === "failed") return fail("provider", labelOf(item));
+  const file = modelFile(item) ?? fail("provider", `${name} has no GGUF file`);
+  return `${ctx.install.folder()}/${name}/${file}`;
+}
+
+export function serverArgs(config, path: string): string[] {
+  const layers = number(config.gpu_layers);
+  const context = Number.parseInt(config.context, 10) || 0;
+  return [
+    "--model", path,
+    "--host", "127.0.0.1",
+    "--port", "{port}",
+    "--jinja",
+    ...(context > 0 ? ["--ctx-size", String(context)] : []),
+    ...(layers === undefined ? [] : ["--n-gpu-layers", String(layers)]),
+    ...words(config.server_args ?? ""),
+  ];
+}
+
+export function served(ctx, model: string): string {
+  const name = bareName(model);
+  const items = ctx.install.list() ?? [];
+  const path = modelPath(ctx, items, name);
+  const command = serverProgram(ctx, items);
+  for (const other of items) if (other.name !== name && other.name !== SERVER) ctx.process.stop({ key: other.name });
+  const idle = Number.parseInt(ctx.config.idle_minutes, 10);
+  const started = ctx.process.start({
+    key: name,
+    command,
+    args: serverArgs(ctx.config, path),
+    port: true,
+    ready: { http: "/health", seconds: Number.parseInt(ctx.config.ready_seconds, 10) || 600 },
+    ...(Number.isFinite(idle) && idle > 0 ? { idleSeconds: idle * 60 } : {}),
+  });
+  if (typeof started?.port !== "number") return fail("overloaded", `${name} is still loading`);
+  return `http://127.0.0.1:${started.port}/v1`;
+}
+
 const hooks = (ctx) => ({
-  codec: () => CHAT,
+  codec: () => LOCAL,
   path: () => "/chat/completions",
   headers: () => headers(),
   shape: (_model: unknown, body, effort: string) => shape(ctx, body, effort),
 });
 
-export const encode = (input: EncodeInput, ctx) => encodeWith(hooks(ctx), input);
+export const encode = (input: EncodeInput, ctx) => {
+  const own = input.base === "" ? served(ctx, input.turn.model) : input.base;
+  return encodeWith(hooks(ctx), { ...input, base: own });
+};
 
-export const frame = (input) => frameWith(CHAT, input);
+export const frame = (input) => frameWith(LOCAL, input);
 
-export const classify = (input) => classifyWith(CHAT, input);
+export const classify = (input) => classifyWith(LOCAL, input);
 
 export function wanted(raw: unknown): Wanted {
   const typed = text(raw)?.trim() ?? invalid("say which Hugging Face model to run, as owner/repo");
@@ -272,7 +322,11 @@ function filesOf(ctx, token: string, repo: string): File[] {
   const all = Array.isArray(siblings) ? siblings : [];
   return all
     .filter((item) => typeof item?.rfilename === "string" && /\.gguf$/i.test(item.rfilename) && !/mmproj/i.test(item.rfilename))
-    .map((item) => ({ name: item.rfilename, size: typeof item.size === "number" ? item.size : null }));
+    .map((item) => ({
+      name: item.rfilename,
+      size: typeof item.lfs?.size === "number" ? item.lfs.size : typeof item.size === "number" ? item.size : null,
+      sha256: text(item.lfs?.sha256) ?? null,
+    }));
 }
 
 const quantOf = (name: string) => name.match(QUANT)?.[1]?.toUpperCase() ?? "";
@@ -311,16 +365,80 @@ export function resolve(ctx, token: string, want: Wanted): Found {
   return invalid(`neither ${want.repo} nor its quantizations on Hugging Face have GGUF files${which} that llama.cpp can run`);
 }
 
-function fetched(ctx, token: string, found: Found) {
-  for (const file of found.files) {
+const plainPart = (text: string) => text.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "_");
+
+export function installName(found: Found): string {
+  const first = found.files[0]?.name ?? "";
+  const quant = quantOf(first) || first.split("/").pop()?.replace(/\.gguf$/i, "") || "model";
+  return [...found.repo.split("/"), quant].map(plainPart).join("--");
+}
+
+export function modelSteps(ctx, token: string, found: Found) {
+  return found.files.map((file) => {
     const path = file.name.split("/").map(encodeURIComponent).join("/");
-    ctx.local.download({
-      name: `${found.repo}/${file.name}`,
-      url: `${ctx.config.hub}/${found.repo}/resolve/main/${path}`,
-      headers: authorization(token),
-      bytes: file.size,
-    });
+    const sha256 = file.sha256 ?? invalid(`Hugging Face gave no checksum for ${file.name} in ${found.repo}`);
+    return {
+      download: {
+        url: `${ctx.config.hub}/${found.repo}/resolve/main/${path}`,
+        sha256,
+        archive: "none",
+        to: file.name.split("/").pop(),
+        headers: authorization(token),
+        bytes: file.size,
+      },
+    };
+  });
+}
+
+function fetched(ctx, token: string, found: Found): string {
+  const name = installName(found);
+  const program = found.files[0].name.split("/").pop() ?? "";
+  ctx.install.run({ name, program, steps: modelSteps(ctx, token, found), waitMs: 0 });
+  return name;
+}
+
+export function buildOf(platform: { os: string; arch: string }): string {
+  const arch = platform?.arch === "aarch64" ? "arm64" : "x64";
+  if (platform?.os === "macos") return `macos-${arch}`;
+  if (platform?.os === "windows") return `win-cpu-${arch}`;
+  return `ubuntu-${arch}`;
+}
+
+export function serverRelease(ctx, releases: unknown) {
+  const build = text(ctx.config.build)?.trim() || buildOf(ctx.platform);
+  for (const release of Array.isArray(releases) ? releases : []) {
+    const tag = text(release?.tag_name) ?? "";
+    for (const archive of ["tar.gz", "zip"]) {
+      const asset = (Array.isArray(release?.assets) ? release.assets : []).find((each) => each?.name === `llama-${tag}-bin-${build}.${archive}`);
+      const sha256 = text(asset?.digest)?.replace(/^sha256:/, "");
+      if (asset && sha256) return { tag, archive, url: text(asset.browser_download_url) ?? "", sha256, bytes: typeof asset.size === "number" ? asset.size : null };
+    }
   }
+  return invalid(`no official llama.cpp release has a ${build} build; set build or server in [llm.llamacpp]`);
+}
+
+export function serverSteps(release) {
+  if (release.archive === "zip") {
+    return { program: "llama-server.exe", steps: [{ download: { url: release.url, sha256: release.sha256, archive: "zip", bytes: release.bytes } }] };
+  }
+  const saved = "llama.tar.gz";
+  return {
+    program: `llama-${release.tag}/llama-server`,
+    steps: [
+      { download: { url: release.url, sha256: release.sha256, archive: "none", to: saved, bytes: release.bytes } },
+      { run: { command: "tar", args: ["-xzf", saved] } },
+    ],
+  };
+}
+
+function server(ctx) {
+  if (text(ctx.config.server)?.trim() || ctx.process.which({ command: SERVER })) return;
+  const known = (ctx.install.list() ?? []).find((item: Listed) => item.name === SERVER && item.state === "installed");
+  if (known) return;
+  const reached = ctx.http.get({ url: ctx.config.releases, headers: [["accept", "application/vnd.github+json"], ["user-agent", "llama.cpp-provider"]] });
+  if (reached.status !== 200) invalid(`the llama.cpp releases answered HTTP ${reached.status}`);
+  const { program, steps } = serverSteps(serverRelease(ctx, parsed(reached.body)));
+  ctx.install.run({ name: SERVER, program, steps, waitMs: 0 });
 }
 
 export function signIn({ fields }, ctx) {
@@ -328,7 +446,8 @@ export function signIn({ fields }, ctx) {
   const auth = signedIn(ctx);
   const who = whoami(ctx, auth.access_token);
   const found = resolve(ctx, auth.access_token, want);
-  fetched(ctx, auth.access_token, found);
-  ctx.log(`downloading ${found.files.map((file) => file.name).join(", ")} from ${found.repo}`);
+  server(ctx);
+  const name = fetched(ctx, auth.access_token, found);
+  ctx.log(`downloading ${found.files.map((file) => file.name).join(", ")} from ${found.repo} as ${name}`);
   return { auth: { ...auth, account_id: who, email: who } };
 }

@@ -70,10 +70,6 @@ describe("grok loads", () => {
     expect(config?.auth.access_token).toBe("at");
     expect(host.waits).toEqual([5, 10]);
   });
-
-  test("a provider runs here only when the build offers all it needs", () => {
-    expect(grok.needs).toEqual([]);
-  });
 });
 
 describe("grok", () => {

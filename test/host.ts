@@ -57,7 +57,6 @@ export type Options = {
 export class FakeHost {
   readonly http: FakeHttp;
   readonly log: Log;
-  readonly downloads: any[] = [];
   readonly visits: [string, string][];
   fields: unknown;
   now: string;
@@ -87,9 +86,6 @@ export class FakeHost {
         return this.http.handle("POST", args);
       case "http.get":
         return this.http.handle("GET", args);
-      case "local.download":
-        this.downloads.push(args);
-        return { id: args?.name ?? null, received: 0, running: true };
       case "browser.open":
         this.log.opened.push([String(args?.url ?? ""), typeof args?.code === "string" ? args.code : null]);
         return null;
@@ -154,7 +150,6 @@ export class FakeHost {
 }
 
 export const OFFERED = [
-  "local.download",
   "http.post",
   "http.get",
   "browser.open",
@@ -417,34 +412,113 @@ function limit(name: string, args: any): { found: boolean; value?: unknown } {
   }
 }
 
+export type Listed = { name: string; state: string; reason?: string; received: number; total: number | null; files: { path: string; bytes: number }[] };
+
+export type Running = { process: ReturnType<typeof Bun.spawn>; port: number };
+
 export type Local = {
   provider: string;
   logs: string[];
-  endpoint?: string;
-  models?: unknown;
-  removed: string[];
+  folder: string;
+  installs: Listed[];
+  runs: any[];
+  which: Record<string, string>;
+  running: Map<string, Running>;
+  started: any[];
 };
 
-function local(state: Local, name: string, args: any): { found: boolean; value?: unknown } {
-  switch (name) {
-    case "local.endpoint":
-      if (state.endpoint === undefined) throw new Error("the local engine is not running");
-      return { found: true, value: state.endpoint };
-    case "local.models":
-      return { found: true, value: state.models ?? [] };
-    case "local.remove":
-      state.removed.push(typeof args === "string" ? args : "");
-      return { found: true, value: null };
-    default:
-      return { found: false };
+export function emptyLocal(provider = "", folder = "/data/plugins/provider"): Local {
+  return { provider, logs: [], folder, installs: [], runs: [], which: {}, running: new Map(), started: [] };
+}
+
+export function freePort(): number {
+  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  const port = listener.port;
+  listener.stop(true);
+  return port;
+}
+
+const answersOk = (port: number, path: string) => Bun.spawnSync(["curl", "-sf", "-o", "/dev/null", `http://127.0.0.1:${port}${path}`]).exitCode === 0;
+
+function start(state: Local, args: any) {
+  const key = field(args, "key");
+  const known = state.running.get(key);
+  if (known && known.process.exitCode === null) return { state: "running", started: false, port: known.port };
+  const port = args?.port === true ? freePort() : 0;
+  const put = (text: string) => String(text).replaceAll("{port}", String(port));
+  const process = Bun.spawn([field(args, "command"), ...(args?.args ?? []).map(put)], { cwd: state.folder, stdout: "ignore", stderr: "ignore" });
+  state.started.push(args);
+  state.running.set(key, { process, port });
+  const deadline = Date.now() + 1000 * (args?.ready?.seconds ?? 60);
+  while (args?.ready?.http && !answersOk(port, args.ready.http)) {
+    if (process.exitCode !== null) throw new Error(`${key} stopped before it was ready`);
+    if (Date.now() > deadline) throw new Error(`${args.ready.http} did not answer`);
+    Bun.sleepSync(20);
   }
+  return { state: "running", started: true, port: args?.port === true ? port : null };
+}
+
+function stopped(state: Local, key: string) {
+  state.running.get(key)?.process.kill();
+  state.running.delete(key);
+  return null;
+}
+
+export function stopAll(state: Local) {
+  for (const key of [...state.running.keys()]) stopped(state, key);
+}
+
+function processCall(state: Local, name: string, args: any): unknown {
+  switch (name) {
+    case "process.which":
+      return state.which[field(args, "command")] ?? null;
+    case "process.start":
+      return start(state, args);
+    case "process.status":
+      return state.running.get(field(args, "key"))?.process.exitCode === null ? "running" : "absent";
+    case "process.stop":
+      return stopped(state, field(args, "key"));
+    case "process.output":
+      return "";
+    default:
+      throw new Error(`ctx.${name} is not a function`);
+  }
+}
+
+function installCall(state: Local, name: string, args: any, signingIn: boolean): unknown {
+  switch (name) {
+    case "install.folder":
+      return state.folder;
+    case "install.list":
+      return state.installs;
+    case "install.remove":
+      state.installs = state.installs.filter((item) => item.name !== field(args, "name"));
+      return null;
+    case "install.status": {
+      const found = state.installs.find((item) => item.name === field(args, "name"));
+      return { state: found?.state ?? "absent", program: `${state.folder}/${field(args, "name")}/${field(args, "program")}`, received: found?.received ?? 0, total: found?.total ?? null };
+    }
+    case "install.run": {
+      if (!signingIn) throw new Error(`installing ${field(args, "name")} was not approved for this call`);
+      state.runs.push(args);
+      const sizes = (args?.steps ?? []).map((step) => step?.download?.bytes).filter((bytes) => typeof bytes === "number");
+      const total = sizes.length > 0 ? sizes.reduce((sum, bytes) => sum + bytes, 0) : null;
+      return { state: "installing", program: `${state.folder}/${field(args, "name")}/${field(args, "program")}`, received: 0, total };
+    }
+    default:
+      throw new Error(`ctx.${name} is not a function`);
+  }
+}
+
+export function machine(state: Local, name: string, args: any, signingIn: boolean): { found: boolean; value?: unknown } {
+  if (name.startsWith("process.")) return { found: true, value: processCall(state, name, args) };
+  if (name.startsWith("install.")) return { found: true, value: installCall(state, name, args, signingIn) };
+  return { found: false };
 }
 
 export function answered(state: Local, name: string, args: any): { found: boolean; value?: unknown } {
   const limited = limit(name, args);
   if (limited.found) return limited;
-  const ran = local(state, name, args);
-  if (ran.found) return ran;
   const value = (() => {
     switch (name) {
       case "log":
@@ -491,6 +565,8 @@ export type Context = {
 export function call(context: Context, name: string, args: unknown): unknown {
   const given = carried(args);
   if (context.host !== undefined && OFFERED.includes(name)) return carried(context.host.call(name, given));
+  const ran = machine(context.state, name, given, context.host !== undefined);
+  if (ran.found) return carried(ran.value);
   const found = answered(context.state, name, given);
   if (found.found) return carried(found.value);
   throw new Error(`\`${name}\` is offered only while signing in`);

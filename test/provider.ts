@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { type Prices, priceOn } from "sdk/providers/index.ts";
-import { type Context, FakeHost, type Local, type Platform, contextOf, parsedTime } from "./host.ts";
+import { type Context, FakeHost, type Listed, type Local, type Platform, contextOf, emptyLocal, parsedTime } from "./host.ts";
 
 export const ROOT = new URL("../providers/", import.meta.url);
 
@@ -75,8 +75,9 @@ export function modelOf(id: string, label: string, more: { provider?: string; wi
 
 export type Loaded = {
   given?: Record<string, unknown>;
-  endpoint?: string;
-  models?: unknown;
+  folder?: string;
+  installs?: Listed[];
+  which?: Record<string, string>;
   platform?: Platform;
 };
 
@@ -105,7 +106,7 @@ export class Shipped {
   private readonly platform?: Platform;
 
   constructor(readonly folder: string, readonly module: Record<string, any>, options: Loaded = {}) {
-    this.state = { provider: "", logs: [], endpoint: options.endpoint, models: options.models, removed: [] };
+    this.state = { ...emptyLocal("", options.folder), installs: options.installs ?? [], which: options.which ?? {} };
     this.platform = options.platform;
     this.settings = applied(folder, module.config, options.given ?? {});
     this.declared = this.invoke("provider", {}) as Record<string, any>;
@@ -156,9 +157,6 @@ export class Shipped {
   }
   get servesAll(): boolean {
     return this.declared.servesAll === true;
-  }
-  get needs(): string[] {
-    return this.declared.needs ?? [];
   }
   get prices(): Record<string, any> {
     return this.declared.prices ?? {};
@@ -230,10 +228,11 @@ export class Shipped {
   headers(config: Record<string, any>): [string, string][] {
     return this.quiet("headers", { config: configOf(config) }, []);
   }
-  catalog(config: Record<string, any>, after = ""): { url: string; headers: [string, string][]; body: string | null } {
+  catalog(config: Record<string, any>, after = ""): { url: string; headers: [string, string][]; body: string | null; answered: unknown } {
     const value = this.quiet<any>("catalog", { config: configOf(config), after }, null);
-    if (typeof value?.url !== "string" || value.url === "") return { url: "", headers: [], body: null };
-    return { url: value.url, headers: value.headers ?? [], body: typeof value.body === "string" ? value.body : null };
+    if (value?.answered !== undefined && value.answered !== null) return { url: "", headers: [], body: null, answered: value.answered };
+    if (typeof value?.url !== "string" || value.url === "") return { url: "", headers: [], body: null, answered: null };
+    return { url: value.url, headers: value.headers ?? [], body: typeof value.body === "string" ? value.body : null, answered: null };
   }
   page(config: Record<string, any>, value: unknown): { models: any[]; next: string | null } {
     const page = this.invoke("page", { value, config: configOf(config) });
@@ -370,7 +369,7 @@ export async function shipped(folder: string, options: Loaded = {}): Promise<Shi
 }
 
 export async function all(options: Loaded = {}): Promise<Shipped[]> {
-  return Promise.all(FOLDERS.map((folder) => shipped(folder, folder === "llamacpp" ? { endpoint: "http://127.0.0.1:8080/v1", ...options } : options)));
+  return Promise.all(FOLDERS.map((folder) => shipped(folder, options)));
 }
 
 export function validate(provider: Shipped, config: Record<string, any>): void {

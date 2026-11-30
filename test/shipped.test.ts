@@ -54,7 +54,7 @@ describe("the shipped providers", () => {
       "kiro-subscription",
       "llamacpp-local",
     ]);
-    expect(provider("llamacpp-local").needs).toEqual(["local"]);
+    expect(providers.every((known) => known.declared.needs === undefined)).toBe(true);
   });
 
   test("every built-in provider has its own id, rank and secret slot", () => {

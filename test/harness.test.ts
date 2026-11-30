@@ -1,10 +1,10 @@
 import { model } from "../providers/wires/catalog.ts";
 import { expect, test } from "bun:test";
 
-import { EPOCH, FakeHost, contextOf } from "./host.ts";
+import { EPOCH, FakeHost, contextOf, emptyLocal } from "./host.ts";
 import { failed, shipped } from "./provider.ts";
 
-const ctx = (host?: FakeHost) => contextOf({ config: {}, state: { provider: "p", logs: [], removed: [] }, host });
+const ctx = (host?: FakeHost) => contextOf({ config: {}, state: emptyLocal("p"), host });
 
 test("limits are formatted as the host formats them", () => {
   const limits = ctx().limits;
