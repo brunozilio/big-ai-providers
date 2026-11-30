@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { tiers } from "../node_modules/@brunozilio/sdk/content/model-tiers.ts";
+import { tiers } from "../node_modules/@brunozilio/sdk/content/declarations/model-tiers.ts";
 import { type Prices, words } from "sdk/providers/index.ts";
 import { TIER_PURPOSES } from "sdk/tiers.ts";
 
