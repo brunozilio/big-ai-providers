@@ -71,10 +71,11 @@ describe("mlx", () => {
     expect(serverArgs({ server_args: "--max-kv-size 1000" })).toEqual(["--host", "127.0.0.1", "--port", "{port}", "--max-kv-size", "1000"]);
   });
 
-  test("the prefix cache is kept in memory, never on disk, and can be turned off", () => {
+  test("the prefix cache stays in memory, goes to disk only into the folder given, and can be turned off", () => {
     expect(serverEnv({ prefix_cache: "on", prefix_cache_entries: "4" })).toMatchObject({ APC_ENABLED: "1", APC_DISK_ENABLED: "0", APC_CHECKPOINT_ENTRIES: "4", HF_HUB_OFFLINE: "1" });
     expect(serverEnv({ prefix_cache: "on", prefix_cache_entries: "x" }).APC_CHECKPOINT_ENTRIES).toBe("4");
-    expect(serverEnv({ prefix_cache: "off" })).toEqual({ HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" });
+    expect(serverEnv({ prefix_cache: "on", prefix_cache_disk_gb: "10" }, "/kept/m")).toMatchObject({ APC_DISK_ENABLED: "1", APC_DISK_PATH: "/kept/m", APC_DISK_MAX_GB: "10" });
+    expect(serverEnv({ prefix_cache: "off" }, "/kept/m")).toEqual({ HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" });
   });
 
   test("the catalog hides the runtime, shows progress and gives the heavy and light models", async () => {

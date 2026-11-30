@@ -32,6 +32,9 @@ export const config: ConfigSchema = {
   top_p: { default: "0.95", description: "The nucleus sampling threshold" },
   prefix_cache: { default: "on", choices: ["on", "off"], description: "Keep what the model already read in memory, so the next message reads only what is new" },
   prefix_cache_entries: { default: "4", description: "How many conversations the prefix cache keeps at once" },
+  prefix_cache_disk: { default: "on", choices: ["on", "off"], description: "Also keep it on disk, in a folder only this user reads, so it outlives the model's time in memory" },
+  prefix_cache_disk_gb: { default: "10", description: "The most that each model may keep on disk, in GB" },
+  cools: { default: "on", choices: ["on", "off"], description: "Let an unused model leave the memory early when this computer runs short of it" },
   server_args: { default: "", description: "More mlx_vlm.server arguments, separated by spaces" },
   idle_minutes: { default: "15", description: "Minutes a model stays loaded with no turn" },
   ready_seconds: { default: "600", description: "Seconds the server may take to start" },
@@ -160,11 +163,24 @@ export function serverArgs(settings): string[] {
   return ["--host", "127.0.0.1", "--port", "{port}", ...words(settings.server_args ?? "")];
 }
 
-export function serverEnv(settings): Record<string, string> {
+const off = (value: unknown) => text(value)?.trim() === "off";
+
+export function serverEnv(settings, kept: string | null = null): Record<string, string> {
   const offline = { HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" };
-  if (text(settings.prefix_cache)?.trim() === "off") return offline;
+  if (off(settings.prefix_cache)) return offline;
   const entries = Number.parseInt(settings.prefix_cache_entries, 10);
-  return { ...offline, APC_ENABLED: "1", APC_DISK_ENABLED: "0", APC_CHECKPOINT_ENTRIES: String(entries > 0 ? entries : 4) };
+  const memory = { ...offline, APC_ENABLED: "1", APC_DISK_ENABLED: "0", APC_CHECKPOINT_ENTRIES: String(entries > 0 ? entries : 4) };
+  if (kept === null) return memory;
+  const most = Number.parseFloat(settings.prefix_cache_disk_gb);
+  return { ...memory, APC_DISK_ENABLED: "1", APC_DISK_PATH: kept, APC_DISK_MAX_GB: String(most > 0 ? most : 10) };
+}
+
+function privateOf(ctx: Machine, name: string): string | null {
+  try {
+    return text(ctx.install.private({ name })) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function served(ctx: Machine, model: string): { base: string; path: string } {
@@ -172,12 +188,15 @@ export function served(ctx: Machine, model: string): { base: string; path: strin
   const items = ctx.install.list() ?? [];
   const path = modelPath(ctx, items, name);
   const command = runtimePath(ctx, items);
+  const own = privateOf(ctx, name);
+  const kept = off(ctx.config.prefix_cache_disk) ? null : own;
   const idle = Number.parseInt(ctx.config.idle_minutes, 10);
   const started = ctx.process.start({
     key: name,
     command,
     args: serverArgs(ctx.config),
-    env: serverEnv(ctx.config),
+    env: serverEnv(ctx.config, kept),
+    ...(own !== null && !off(ctx.config.cools) ? { coolsUnderPressure: true } : {}),
     port: true,
     ready: { http: "/health", seconds: Number.parseInt(ctx.config.ready_seconds, 10) || 600 },
     ...(Number.isFinite(idle) && idle > 0 ? { idleSeconds: idle * 60 } : {}),
@@ -196,6 +215,13 @@ export const encode = (input: EncodeInput, ctx: Machine) => {
   };
   return encodeWith(hooks, { ...input, base: own.base });
 };
+
+export function warm({ model }: { model: string }, ctx): void {
+  const own = served(ctx, model);
+  const body = JSON.stringify({ model: own.path, messages: [{ role: "user", content: "." }], max_tokens: 1, enable_thinking: false });
+  const reached = ctx.http.post({ url: `${own.base}/chat/completions`, headers: [["content-type", "application/json"]], body });
+  if (reached.status !== 200) invalid(`the model server answered HTTP ${reached.status}`);
+}
 
 export const frame = (input) => frameWith(CHAT, input);
 

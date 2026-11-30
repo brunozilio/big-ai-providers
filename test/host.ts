@@ -522,6 +522,8 @@ function installCall(state: Local, name: string, args: any, signingIn: boolean):
   switch (name) {
     case "install.folder":
       return state.folder;
+    case "install.private":
+      return `${state.folder}/.private/${field(args, "name")}`;
     case "install.list":
       return state.installs;
     case "install.remove":
