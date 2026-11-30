@@ -551,6 +551,14 @@ describe("kiro sign-in", () => {
     expect(body(asked.body)).toEqual({ origin: "KIRO_CLI", profileArn: SIGNED_ARN, isEmailRequired: true });
     const renewed = kiro.tokens(200, JSON.stringify({ accessToken: "b" }), outcome.tokens as any, NOW);
     expect([renewed.email, renewed.account_id]).toEqual(["ana@example.com", SIGNED_ARN]);
+    expect([outcome.tokens, renewed].map((auth) => kiro.accountKey(configOf({ auth })))).toEqual(["u", "u"]);
+  });
+
+  test("two people on the shared profile are told apart without an email", () => {
+    const key = (answer: [number, unknown]) => kiro.accountKey(configOf({ auth: answered(answer).tokens }));
+    const keyed = ["u-1", "u-2"].map((userId) => key(reply(JSON.stringify({ userInfo: { userId } }))));
+    expect(keyed).toEqual(["u-1", "u-2"]);
+    expect([key([403, ""]), key(reply("{}"))]).toEqual([null, null]);
   });
 
   test("without an email the account is kept by its profile and shown by the short name", () => {

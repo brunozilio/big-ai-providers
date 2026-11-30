@@ -184,20 +184,23 @@ export function tokens(input, ctx) {
   return client ? organizationTokens(ctx, client, input) : socialTokens(ctx, input);
 }
 
-function emailOf(ctx, auth: Tokens): string | undefined {
+function person(ctx, auth: Tokens): { email: string | null; subject: string | null } {
   try {
     const call = limits({ config: { auth } as Config }, ctx);
     const { status, body } = ctx.http.post({ ...call, body: JSON.stringify({ ...JSON.parse(call.body), isEmailRequired: true }) });
-    const email = status === 200 ? text(parsed(body)?.userInfo?.email)?.trim() : undefined;
-    return email?.includes("@") && email.length <= 254 ? email : undefined;
+    const info = status === 200 ? parsed(body)?.userInfo : undefined;
+    const email = text(info?.email)?.trim();
+    return { email: email?.includes("@") && email.length <= 254 ? email : null, subject: text(info?.userId)?.trim() || null };
   } catch (_) {
-    return undefined;
+    return { email: null, subject: null };
   }
 }
+
+export const accountKey = ({ config }: { config: Config }) => config.auth?.subject ?? null;
 
 export const accountName = ({ account: shown }: { account: string }) => (shown.startsWith("arn:") && shown.split(":").slice(5).join(":")) || shown;
 
 export function signIn(_: unknown, ctx) {
   const auth = signInWith(ctx);
-  return { auth: { ...auth, email: emailOf(ctx, auth) ?? null } };
+  return { auth: { ...auth, ...person(ctx, auth) } };
 }

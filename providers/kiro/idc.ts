@@ -90,7 +90,7 @@ export function tokens(ctx, client: Client, { status, body, previous, now }): To
   const access_token = text(value.accessToken) ?? unauthorized("the sign-in returned no access token");
   const refresh_token = text(value.refreshToken) ?? text(previous?.refresh_token) ?? unauthorized("the sign-in returned no refresh token");
   const lifetime = Number.isInteger(value.expiresIn) && value.expiresIn > 0 ? value.expiresIn : LIFETIME;
-  return { access_token, refresh_token, account_id: previous?.account_id ?? "", expires_at: later(ctx, now, lifetime), client, email: previous?.email ?? null, subject: null };
+  return { access_token, refresh_token, account_id: previous?.account_id ?? "", expires_at: later(ctx, now, lifetime), client, email: previous?.email ?? null, subject: previous?.subject ?? null };
 }
 
 export function clientOf(tokens: Tokens): Client | undefined {

@@ -278,6 +278,10 @@ export class Shipped {
     if (!this.offers("hits")) throw new Failure("invalid", `${this.name} has no web search of its own`);
     return this.invoke("hits", { value });
   }
+  accountKey(config: any): string | null {
+    return this.quiet("accountKey", { config }, null);
+  }
+
   accountName(account: string): string {
     return this.quiet("accountName", { account }, account);
   }
