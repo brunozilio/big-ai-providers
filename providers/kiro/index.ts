@@ -195,9 +195,9 @@ function emailOf(ctx, auth: Tokens): string | undefined {
   }
 }
 
-const profileName = (arn: string) => arn.split(":").slice(5).join(":") || arn;
+export const accountName = ({ account: shown }: { account: string }) => (shown.startsWith("arn:") && shown.split(":").slice(5).join(":")) || shown;
 
 export function signIn(_: unknown, ctx) {
   const auth = signInWith(ctx);
-  return { auth: { ...auth, email: emailOf(ctx, auth) ?? profileName(auth.account_id) } };
+  return { auth: { ...auth, email: emailOf(ctx, auth) ?? null } };
 }

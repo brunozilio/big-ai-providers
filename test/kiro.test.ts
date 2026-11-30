@@ -553,12 +553,14 @@ describe("kiro sign-in", () => {
     expect([renewed.email, renewed.account_id]).toEqual(["ana@example.com", SIGNED_ARN]);
   });
 
-  test("without an email the account is shown by its profile", () => {
+  test("without an email the account is kept by its profile and shown by the short name", () => {
     for (const answer of [[403, ""], reply("{}"), reply(JSON.stringify({ userInfo: { email: "none" } })), reply("not json")] as [number, unknown][]) {
       const outcome = answered(answer);
-      expect(outcome.tokens?.email).toBe("profile/ABCDEF");
+      expect(outcome.tokens?.email ?? null).toBeNull();
       expect(outcome.tokens?.account_id).toBe(SIGNED_ARN);
     }
-    expect(organization(ORGANIZATION).tokens?.email).toBe("profile/ABCDEF");
+    expect(organization(ORGANIZATION).tokens?.email ?? null).toBeNull();
+    expect(kiro.accountName(SIGNED_ARN)).toBe("profile/ABCDEF");
+    for (const kept of ["ana@example.com", "arn:short", ""]) expect(kiro.accountName(kept)).toBe(kept);
   });
 });
