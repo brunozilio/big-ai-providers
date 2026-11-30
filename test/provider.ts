@@ -551,8 +551,8 @@ export const priceOf = (provider: Shipped, model: string, day = today()): any =>
 
 const micro = (usd: number) => Math.round(usd * 1_000_000);
 
-export function priced(provider: Shipped, model: string, prompt: number, cache: "short" | "long" = "short"): Rates | null {
-  const price = priceOf(provider, model);
+export function priced(provider: Shipped, model: string, prompt: number, cache: "short" | "long" = "short", day = today()): Rates | null {
+  const price = priceOf(provider, model, day);
   if (price === undefined) return null;
   const tiers = (price.tiers ?? []).filter((tier) => prompt > tier.above);
   const rates = tiers.length > 0 ? tiers[tiers.length - 1] : price;

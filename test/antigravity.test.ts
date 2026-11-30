@@ -411,7 +411,7 @@ describe("the Gemini API key way", () => {
 
   test("declares its own usage name, price date and pay-per-use prices", () => {
     expect(way().usage.name).toBe("Gemini API");
-    expect(way().usage.priceDate).toBe("2026-11-29");
+    expect(way().usage.priceDate).toBe("2026-11-30");
     expect(on("gemini-2.5-pro", "2026-11-30")).toMatchObject({ input: 1.25, output: 10, cacheRead: 0.125 });
     expect(on("gemini-2.5-pro", "2026-11-30").tiers[0]).toMatchObject({ above: 200_000, input: 2.5, output: 15 });
     expect(on("gemini-3.5-flash-lite", "2026-11-30")).toMatchObject({ input: 0.3, output: 2.5, cacheRead: 0.03 });

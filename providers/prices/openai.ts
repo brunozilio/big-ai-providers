@@ -1,4 +1,6 @@
-import { type Prices, over, usd } from "sdk/providers/index.ts";
+import { type Prices, from, over, usd } from "sdk/providers/index.ts";
+
+export const SOL_PROMOTION = usd(4, 20, 0.4, 0, over(272_000, 8, 30, 0.8, 0));
 
 export const OPENAI: Prices = {
   "gpt-6.2-astra": usd(8, 40, 0.4, 0, over(272_000, 16, 60, 0.8, 0)),
@@ -8,7 +10,7 @@ export const OPENAI: Prices = {
   "gpt-6.1-sol": usd(2, 10, 0.1, 0, over(272_000, 4, 15, 0.2, 0)),
   "gpt-6.1-terra": usd(1, 5, 0.05, 0, over(272_000, 2, 7.5, 0.1, 0)),
   "gpt-6-luna": usd(0.1, 0.5, 0.01, 0, over(272_000, 0.2, 0.75, 0.02, 0)),
-  "gpt-5.6-sol": usd(4, 20, 0.4, 0, over(272_000, 8, 30, 0.8, 0)),
+  "gpt-5.6-sol": [SOL_PROMOTION, from("2026-12-01", usd(5, 30, 0.5, 0, over(272_000, 10, 45, 1, 0)))],
   "gpt-5.6-terra": usd(2, 12, 0.2, 0, over(272_000, 4, 18, 0.4, 0)),
   "gpt-5.6-luna": usd(0.2, 1.2, 0.02, 0, over(272_000, 0.4, 1.8, 0.04, 0)),
   "gpt-5.5": usd(5, 30, 0.5, 0, over(272_000, 10, 45, 1, 0)),

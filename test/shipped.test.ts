@@ -237,7 +237,7 @@ describe("prices", () => {
       for (const [model] of lines) {
         const line = lines.find(([known]) => known === model)?.[1] ?? "";
         for (const prompt of boundaries(line)) {
-          expect([declaring.id, model, prompt, priced(declaring, model, prompt, "short")]).toEqual([declaring.id, model, prompt, tier(line, prompt)]);
+          expect([declaring.id, model, prompt, priced(declaring, model, prompt, "short", "2026-11-30")]).toEqual([declaring.id, model, prompt, tier(line, prompt)]);
           checked += 1;
         }
       }

@@ -1,12 +1,12 @@
 import type { ConfigSchema } from "sdk/providers/index.ts";
 import { type Config, type Model, type Tokens, API_KEY, apiKeyConfig, baseOf, apiKeyWay, keyed, browser, callback, capabilities, form, formRequest, instant, invalid, number, option, parsed, positive, refreshable, standard, unauthorized, window, words } from "sdk/providers/index.ts";
-import { VERTEX } from "../prices/vertex.ts";
-import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
-import { CLOUD_CODE } from "../wires/cloud_code.ts";
-import { PRICE_DATE } from "../prices/date.ts";
+import { VERTEX, VERTEX_PARTNERS, VERTEX_PRICE_DATE, withSuffixes } from "../prices/vertex.ts";
+import { type EncodeInput, WEB_SEARCH, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
+import { CLOUD_CODE, isServerTool } from "../wires/cloud_code.ts";
 import { GEMINI_API, GEMINI_PRICE_DATE } from "../prices/gemini.ts";
 
 const FREE_TIER = "free-tier";
+const TIERS = ["minimal", "low", "medium", "high"];
 const ONBOARD_ATTEMPTS = 10;
 const ONBOARD_WAIT = 5;
 
@@ -18,6 +18,7 @@ export const config: ConfigSchema = {
   userinfo_url: { default: "https://www.googleapis.com/oauth2/v1/userinfo?alt=json", description: "Where the signed-in account is read" },
   api: { default: "https://daily-cloudcode-pa.googleapis.com", description: "The model API" },
   gemini_api: { default: "https://generativelanguage.googleapis.com/v1beta", description: "The Gemini API used with an API key" },
+  web_search: { default: "google", description: "With a Gemini API key, what answers a web search: google (Grounding with Google Search, billed by Google) or app (the search of the app)" },
   scopes: { default: "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs", description: "The OAuth scopes, separated by spaces" },
   callback_port: { default: "51121", description: "The port the sign-in listens on (0 picks a free one)" },
   callback_path: { default: "/oauth-callback", description: "The path the sign-in returns to" },
@@ -40,8 +41,8 @@ export function provider() {
     framing: "sse",
     servesAll: true,
     tierModels: { main: "gemini-4-argon-high", plan: "gemini-4-argon-high", explore: "gemini-3.8-flash-low", small: "gemini-3.8-flash-low" },
-    prices: VERTEX,
-    priceDate: PRICE_DATE,
+    prices: withSuffixes({ ...VERTEX, ...VERTEX_PARTNERS }, TIERS),
+    priceDate: VERTEX_PRICE_DATE,
     makers: [["gemini", "google.svg"]],
     region: "unknown",
     dataHandling: { training: "unknown", retention: "unknown" },
@@ -76,9 +77,9 @@ export function ways({ language }: { language: string }) {
       field: ["Gemini API key", "API key de Gemini", "API key do Gemini"],
       placeholder: "AIza…",
       help: [
-        "In aistudio.google.com, open API keys and create a key in the organization's Google Cloud project with billing on. It is billed to that project per use, not to a person's subscription.",
-        "En aistudio.google.com, abre API keys y crea una clave en el proyecto de Google Cloud de la organización con facturación activa. Se factura a ese proyecto por uso, no a la suscripción de una persona.",
-        "No aistudio.google.com, abra API keys e crie uma chave no projeto do Google Cloud da organização com faturamento ativo. Ela é cobrada desse projeto por uso, não da assinatura de uma pessoa.",
+        "In aistudio.google.com, open API keys and create a key in the organization's Google Cloud project with billing on. It is billed to that project per use, not to a person's subscription. Web searches are estimated at the list price: the free quota is shared by the project and Google may bill searches it does not report.",
+        "En aistudio.google.com, abre API keys y crea una clave en el proyecto de Google Cloud de la organización con facturación activa. Se factura a ese proyecto por uso, no a la suscripción de una persona. Las búsquedas web se estiman al precio de lista: la cuota gratuita es compartida por el proyecto y Google puede cobrar búsquedas que no informa.",
+        "No aistudio.google.com, abra API keys e crie uma chave no projeto do Google Cloud da organização com faturamento ativo. Ela é cobrada desse projeto por uso, não da assinatura de uma pessoa. As buscas na web são estimadas pelo preço de tabela: a cota grátis é dividida por todo o projeto e o Google pode cobrar buscas que não informa.",
       ],
       usage: { name: "Gemini API", prices: GEMINI_API, priceDate: GEMINI_PRICE_DATE },
       tierModels: { main: "gemini-4-argon", plan: "gemini-4-argon", explore: "gemini-3.8-flash", small: "gemini-3.5-flash-lite" },
@@ -110,17 +111,33 @@ function path(config: Config, body: Record<string, unknown>) {
   return `/models/${encodeURIComponent(modelName(body))}:streamGenerateContent?alt=sse`;
 }
 
-function bind(config: Config, body: Record<string, unknown>) {
+function withoutServerTools(inner) {
+  const kept = (content) => ({ ...content, parts: content.parts.filter((part) => !isServerTool(part)) });
+  inner.contents = inner.contents.map(kept).filter((content) => content.parts.length > 0);
+}
+
+function grounded(name: string, inner, allowed: boolean) {
+  const combines = family(name) === "levels";
+  const declared = inner.tools?.[0]?.functionDeclarations ?? [];
+  const others = declared.filter((tool) => tool.name !== WEB_SEARCH);
+  const searches = allowed && others.length < declared.length && (combines || (family(name) === "budget" && others.length === 0));
+  if (searches) inner.tools = [{ googleSearch: {} }, ...(others.length > 0 ? [{ functionDeclarations: others }] : [])];
+  if (!combines) return withoutServerTools(inner);
+  const circulates = inner.contents.some((content) => content.parts.some(isServerTool));
+  if (searches || circulates) inner.toolConfig = { ...inner.toolConfig, includeServerSideToolInvocations: true };
+}
+
+function bind(config: Config, body, search: string) {
+  const inner = { ...(body.request ?? {}) };
   if (!keyed(config)) {
-    body.project = config.auth?.account_id ?? "";
-    return body;
+    withoutServerTools(inner);
+    return { ...body, request: inner, project: config.auth?.account_id ?? "" };
   }
-  const inner = { ...((body.request ?? {}) as Record<string, unknown>) };
   delete inner.sessionId;
+  grounded(modelName(body), inner, search !== "app");
   return inner;
 }
 
-const TIERS = ["minimal", "low", "medium", "high"];
 const CLAUDE_ROOM = 8192;
 
 function family(name: string): string {
@@ -179,7 +196,7 @@ const hooks = (ctx) => ({
   path: (config: Config, _model: unknown, body) => path(config, body),
   headers: (config: Config) => headers({ config }, ctx),
   shape: (_model: unknown, body, effort: string) => shape(body, effort),
-  bind,
+  bind: (config: Config, body) => bind(config, body, ctx.config.web_search),
 });
 
 export const encode = (input: EncodeInput, ctx) => encodeWith(hooks(ctx), input);
