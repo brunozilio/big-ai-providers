@@ -34,5 +34,5 @@ export function tokens(ctx, { status, body, previous, now }): Tokens {
   const refresh_token = text(value.refreshToken) ?? text(previous?.refresh_token) ?? unauthorized("Kiro returned no refresh token");
   const account_id = text(value.profileArn) ?? text(previous?.account_id) ?? unauthorized("Kiro returned no profile ARN");
   const lifetime = Number.isInteger(value.expiresIn) && value.expiresIn > 0 ? value.expiresIn : LIFETIME;
-  return { access_token, refresh_token, account_id, expires_at: later(ctx, now, lifetime), email: null, subject: null };
+  return { access_token, refresh_token, account_id, expires_at: later(ctx, now, lifetime), email: previous?.email ?? null, subject: null };
 }

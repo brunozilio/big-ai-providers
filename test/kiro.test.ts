@@ -486,7 +486,7 @@ describe("kiro sign-in", () => {
   test("the profile comes from the first listed", () => {
     const outcome = organization(ORGANIZATION);
     expect(outcome.tokens?.account_id).toBe(SIGNED_ARN);
-    expect(outcome.log.sent.slice(2).map((sent) => sent.url)).toEqual(["https://q.us-east-1.amazonaws.com/", "https://q.eu-central-1.amazonaws.com/"]);
+    expect(outcome.log.sent.slice(2, 4).map((sent) => sent.url)).toEqual(["https://q.us-east-1.amazonaws.com/", "https://q.eu-central-1.amazonaws.com/"]);
     const asked = outcome.log.sent[3].headers;
     expect(asked).toContainEqual(["x-amz-target", PROFILES]);
     expect(asked).toContainEqual(["authorization", "Bearer a"]);
@@ -513,6 +513,7 @@ describe("kiro sign-in", () => {
       "https://oidc.eu-west-1.amazonaws.com/token",
       "https://q.us-east-1.amazonaws.com/",
       "https://q.eu-central-1.amazonaws.com/",
+      "https://q.us-east-1.amazonaws.com/",
     ]);
     expect(outcome.log.sent[1].body).toContain('"code":"org-code"');
   });
@@ -536,5 +537,28 @@ describe("kiro sign-in", () => {
     const outcome = social("login_option=google&code=c&state=r2x32");
     expect(outcome.tokens?.account_id).toBe(SIGNED_ARN);
     expect(outcome.log.sent[0].url).toBe(TOKEN);
+  });
+
+  const answered = (answer: [number, unknown]) =>
+    signed([reply(JSON.stringify({ accessToken: "a", refreshToken: "r", profileArn: SIGNED_ARN })), answer], [["/oauth/callback", "login_option=google&code=c&state=r2x32"]]);
+
+  test("the account is shown by its email, which a refresh keeps", () => {
+    const outcome = answered(reply(JSON.stringify({ userInfo: { email: "ana@example.com", userId: "u" } })));
+    expect(outcome.tokens?.email).toBe("ana@example.com");
+    const asked = outcome.log.sent[1];
+    expect(asked.url).toBe("https://q.us-east-1.amazonaws.com/");
+    expect(asked.headers).toContainEqual(["x-amz-target", USAGE]);
+    expect(body(asked.body)).toEqual({ origin: "KIRO_CLI", profileArn: SIGNED_ARN, isEmailRequired: true });
+    const renewed = kiro.tokens(200, JSON.stringify({ accessToken: "b" }), outcome.tokens as any, NOW);
+    expect([renewed.email, renewed.account_id]).toEqual(["ana@example.com", SIGNED_ARN]);
+  });
+
+  test("without an email the account is shown by its profile", () => {
+    for (const answer of [[403, ""], reply("{}"), reply(JSON.stringify({ userInfo: { email: "none" } })), reply("not json")] as [number, unknown][]) {
+      const outcome = answered(answer);
+      expect(outcome.tokens?.email).toBe("profile/ABCDEF");
+      expect(outcome.tokens?.account_id).toBe(SIGNED_ARN);
+    }
+    expect(organization(ORGANIZATION).tokens?.email).toBe("profile/ABCDEF");
   });
 });

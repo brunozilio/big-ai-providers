@@ -1,5 +1,5 @@
 import type { ConfigSchema } from "sdk/providers/index.ts";
-import { type Config, type Tokens, account, invalid, refreshable, regional, unauthorized } from "sdk/providers/index.ts";
+import { type Config, type Tokens, account, invalid, parsed, refreshable, regional, text, unauthorized } from "sdk/providers/index.ts";
 import { BEDROCK } from "../prices/bedrock.ts";
 import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
 import { EVENT_STREAM } from "../wires/event_stream.ts";
@@ -184,4 +184,20 @@ export function tokens(input, ctx) {
   return client ? organizationTokens(ctx, client, input) : socialTokens(ctx, input);
 }
 
-export const signIn = (_: unknown, ctx) => ({ auth: signInWith(ctx) });
+function emailOf(ctx, auth: Tokens): string | undefined {
+  try {
+    const call = limits({ config: { auth } as Config }, ctx);
+    const { status, body } = ctx.http.post({ ...call, body: JSON.stringify({ ...JSON.parse(call.body), isEmailRequired: true }) });
+    const email = status === 200 ? text(parsed(body)?.userInfo?.email)?.trim() : undefined;
+    return email?.includes("@") && email.length <= 254 ? email : undefined;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+const profileName = (arn: string) => arn.split(":").slice(5).join(":") || arn;
+
+export function signIn(_: unknown, ctx) {
+  const auth = signInWith(ctx);
+  return { auth: { ...auth, email: emailOf(ctx, auth) ?? profileName(auth.account_id) } };
+}
