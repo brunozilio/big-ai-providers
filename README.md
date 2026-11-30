@@ -6,6 +6,10 @@ Provedores de IA (Antigravity, ChatGPT, Claude, Copilot, Grok, Kiro, llama.cpp) 
 
     big link .
 
+## Canais MCP
+
+`mcp-channels/*.ts` declara, por arquivo, os nomes de extensão MCP que um servidor de canal fala: a capacidade experimental, a notificação da mensagem e a troca de permissão (`permissionCapability`, `permissionRequest`, `permissionAnswer`). O big traz só os nomes neutros do próprio `config.toml`; com esta pasta linkada, os servidores que falam `claude/channel` são reconhecidos.
+
 ## Testar
 
     big sdk install node_modules/@brunozilio/sdk
