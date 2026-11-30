@@ -5,7 +5,7 @@ import { type Context, FakeHost, type Listed, type Local, type Platform, context
 
 export const ROOT = new URL("../providers/", import.meta.url);
 
-export const FOLDERS = ["antigravity", "chatgpt", "claude", "copilot", "grok", "kiro", "llamacpp"];
+export const FOLDERS = ["antigravity", "chatgpt", "claude", "copilot", "grok", "kiro", "llamacpp", "mlx"];
 
 export class Failure extends Error {
   constructor(readonly kind: string, message: string) {

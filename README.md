@@ -1,6 +1,6 @@
 # big-ai-providers
 
-Provedores de IA (Antigravity, ChatGPT, Claude, Copilot, Grok, Kiro, llama.cpp) em TypeScript, com as tabelas de preço que eles declaram (`providers/prices/`).
+Provedores de IA (Antigravity, ChatGPT, Claude, Copilot, Grok, Kiro, llama.cpp, MLX) em TypeScript, com as tabelas de preço que eles declaram (`providers/prices/`).
 
 ## Usar no big
 

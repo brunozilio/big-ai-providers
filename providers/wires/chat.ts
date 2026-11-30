@@ -160,9 +160,8 @@ export function step(state: State, frame: unknown, out: Event[]) {
   const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
   if (choice === undefined) return;
   const delta = choice.delta ?? {};
-  for (const key of ["reasoning_content", "reasoning"]) {
-    if (str(delta[key]) !== "") trimmed(state, "thinking", delta[key], out, "thinking");
-  }
+  const thought = str(delta.reasoning_content) || str(delta.reasoning);
+  if (thought !== "") trimmed(state, "thinking", thought, out, "thinking");
   if (typeof delta.content === "string") content(state, delta.content, out);
   for (const each of Array.isArray(delta.tool_calls) ? delta.tool_calls : []) call(state, each);
   if (typeof choice.finish_reason === "string") state.finish = choice.finish_reason;

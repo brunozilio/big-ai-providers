@@ -53,6 +53,7 @@ describe("the shipped providers", () => {
       "grok-subscription",
       "kiro-subscription",
       "llamacpp-local",
+      "mlx-local",
     ]);
     expect(providers.every((known) => known.declared.needs === undefined)).toBe(true);
   });

@@ -6,7 +6,7 @@ import { type Prices, words } from "sdk/providers/index.ts";
 import { all, priceIn } from "./provider.ts";
 
 const providers = await all();
-const NO_FIXED_MODEL = ["llamacpp"];
+const NO_FIXED_MODEL = ["llamacpp", "mlx"];
 const names = tiers.map((tier) => tier.name);
 
 const own = (provider, prices: Prices) => (model: string) =>
