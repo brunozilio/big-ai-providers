@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 import { localOf, repoOf } from "../providers/hub/locals.ts";
 import { sha256 } from "../providers/hub/sha256.ts";
-import { chosen, installName, labelOf, runtimeSteps, serverArgs, tierModel } from "../providers/mlx/index.ts";
+import { chosen, installName, labelOf, runtimeSteps, serverArgs, serverEnv, tierModel } from "../providers/mlx/index.ts";
 import { type Listed, stopAll } from "./host.ts";
 import { FakeHost, configOf, failed, shipped } from "./provider.ts";
 
@@ -69,6 +69,12 @@ describe("mlx", () => {
     expect(steps[0].run.args).toContain("--relocatable");
     expect(steps[1].run.args.slice(-3)).toEqual(["--exclude-newer", "2026-11-29", "mlx-vlm==0.8.1"]);
     expect(serverArgs({ server_args: "--max-kv-size 1000" })).toEqual(["--host", "127.0.0.1", "--port", "{port}", "--max-kv-size", "1000"]);
+  });
+
+  test("the prefix cache is kept in memory, never on disk, and can be turned off", () => {
+    expect(serverEnv({ prefix_cache: "on", prefix_cache_entries: "4" })).toMatchObject({ APC_ENABLED: "1", APC_DISK_ENABLED: "0", APC_CHECKPOINT_ENTRIES: "4", HF_HUB_OFFLINE: "1" });
+    expect(serverEnv({ prefix_cache: "on", prefix_cache_entries: "x" }).APC_CHECKPOINT_ENTRIES).toBe("4");
+    expect(serverEnv({ prefix_cache: "off" })).toEqual({ HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" });
   });
 
   test("the catalog hides the runtime, shows progress and gives the heavy and light models", async () => {

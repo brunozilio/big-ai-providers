@@ -30,6 +30,8 @@ export const config: ConfigSchema = {
   context: { default: "65536", description: "The context window in tokens" },
   temperature: { default: "0.6", description: "The sampling temperature" },
   top_p: { default: "0.95", description: "The nucleus sampling threshold" },
+  prefix_cache: { default: "on", choices: ["on", "off"], description: "Keep what the model already read in memory, so the next message reads only what is new" },
+  prefix_cache_entries: { default: "4", description: "How many conversations the prefix cache keeps at once" },
   server_args: { default: "", description: "More mlx_vlm.server arguments, separated by spaces" },
   idle_minutes: { default: "15", description: "Minutes a model stays loaded with no turn" },
   ready_seconds: { default: "600", description: "Seconds the server may take to start" },
@@ -158,6 +160,13 @@ export function serverArgs(settings): string[] {
   return ["--host", "127.0.0.1", "--port", "{port}", ...words(settings.server_args ?? "")];
 }
 
+export function serverEnv(settings): Record<string, string> {
+  const offline = { HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" };
+  if (text(settings.prefix_cache)?.trim() === "off") return offline;
+  const entries = Number.parseInt(settings.prefix_cache_entries, 10);
+  return { ...offline, APC_ENABLED: "1", APC_DISK_ENABLED: "0", APC_CHECKPOINT_ENTRIES: String(entries > 0 ? entries : 4) };
+}
+
 export function served(ctx: Machine, model: string): { base: string; path: string } {
   const name = bareName(model);
   const items = ctx.install.list() ?? [];
@@ -168,7 +177,7 @@ export function served(ctx: Machine, model: string): { base: string; path: strin
     key: name,
     command,
     args: serverArgs(ctx.config),
-    env: { HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1" },
+    env: serverEnv(ctx.config),
     port: true,
     ready: { http: "/health", seconds: Number.parseInt(ctx.config.ready_seconds, 10) || 600 },
     ...(Number.isFinite(idle) && idle > 0 ? { idleSeconds: idle * 60 } : {}),
