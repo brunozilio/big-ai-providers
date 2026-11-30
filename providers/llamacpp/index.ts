@@ -22,6 +22,7 @@ import {
 import { type EncodeInput, classifyWith, encodeWith, fail, frameWith } from "../wires/common.ts";
 import { CHAT } from "../wires/chat.ts";
 import { type Wanted, authorization, signedIn, wanted, whoami } from "../hub/huggingface.ts";
+import { localOf, removed, repoOf } from "../hub/locals.ts";
 import { withTextCalls } from "./calls.ts";
 
 export { refresh, tokens, wanted } from "../hub/huggingface.ts";
@@ -116,10 +117,14 @@ export function modelFile(item: Listed): string | null {
   return parts.find((path) => !PART.test(path)) ?? parts.find((path) => Number(path.match(PART)?.[1]) === 1) ?? null;
 }
 
+export const locals = (_: unknown, ctx: ProviderMachine) => listed(ctx).map(localOf);
+
+export const removeLocal = ({ key }: { key: unknown }, ctx: ProviderMachine) => removed(ctx, listed(ctx), key);
+
 export function labelOf(item: Listed): string {
   const name = item.name.split("--").slice(1).join(" ") || item.name;
   if (item.state === "installed") return name;
-  if (item.state === "failed") return `${name} (${item.reason ?? "failed"})`;
+  if (item.state === "failed" || (item.state === "paused" && item.reason)) return `${name} (${item.reason ?? "failed"})`;
   const percent = item.total ? Math.floor((100 * item.received) / item.total) : 0;
   return `${name} (${percent}%)`;
 }
@@ -193,7 +198,7 @@ function modelPath(ctx: Machine, items: Listed[], name: string): string {
   const item = items.find((each) => each.name === name);
   if (item === undefined) return fail("provider", `${name} is not downloaded: sign in to llama.cpp again with this model`);
   if (item.state === "installing") return fail("overloaded", `${labelOf(item)} is still downloading`);
-  if (item.state === "failed") return fail("provider", labelOf(item));
+  if (item.state === "failed" || item.state === "paused") return fail("provider", labelOf(item));
   const file = modelFile(item) ?? fail("provider", `${name} has no GGUF file`);
   return `${ctx.install.folder()}/${name}/${file}`;
 }
@@ -402,6 +407,15 @@ function server(ctx) {
   if (reached.status !== 200) invalid(`the llama.cpp releases answered HTTP ${reached.status}`);
   const { program, steps } = serverSteps(serverRelease(ctx, parsed(reached.body)));
   ctx.install.run({ name: SERVER, program, steps, waitMs: 0 });
+}
+
+export function resumeLocal({ key, config: given }, ctx): void {
+  const token = given.auth?.access_token || unauthorized("sign in to Hugging Face again");
+  const want = repoOf(text(key) ?? "");
+  const found = resolve(ctx, token, want);
+  if (installName(found) !== key) invalid(`${want.repo} no longer has ${String(key)}`);
+  server(ctx);
+  fetched(ctx, token, found);
 }
 
 export function signIn({ fields }, ctx) {

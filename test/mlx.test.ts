@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 
+import { repoOf } from "../providers/hub/locals.ts";
 import { sha256 } from "../providers/hub/sha256.ts";
 import { chosen, installName, labelOf, runtimeSteps, serverArgs, tierModel } from "../providers/mlx/index.ts";
 import { type Listed, stopAll } from "./host.ts";
@@ -77,6 +78,34 @@ describe("mlx", () => {
     const sized = (id: string, bytes: number) => ({ id, capabilities: { bytes, complete: true } });
     const models: any = [sized("big", 9), sized("tiny", 1), { id: "part", capabilities: { bytes: 99, complete: false } }];
     expect([tierModel({ weight: "light", models } as any), tierModel({ weight: "heavy", models } as any)]).toEqual(["tiny", "big"]);
+  });
+});
+
+describe("mlx models on this machine", () => {
+  const half = { received: 1, total: 4, reason: "cut" };
+  const installs = () => [item("mlx-vlm", "installed"), item("orca--M--M-16GB", "paused", half as any), item("o--A", "installed", { files: [{ path: "a", bytes: 7 }] })];
+
+  test("each one is listed with its state, without the runtime", async () => {
+    const mlx = await shipped("mlx", { platform: MAC, installs: installs() });
+    const shown = (mlx as any).invoke("locals", {});
+    expect(shown.map((each) => [each.key, each.name, each.detail, each.state, each.bytes])).toEqual([
+      ["orca--M--M-16GB", "M-16GB", "orca/M", "paused", 4],
+      ["o--A", "A", "o/A", "installed", 7],
+    ]);
+    expect([shown[0].reason, shown[0].received, shown[0].total]).toEqual(["cut", 1, 4]);
+  });
+
+  test("a paused one continues with the account that is signed in", async () => {
+    const mlx = await shipped("mlx", { platform: MAC, installs: installs() });
+    const host = new FakeHost({ replies: [[200, two], [200, "{}"]] });
+    (mlx as any).invoke("resumeLocal", { key: "orca--M--M-16GB", config: { auth: { access_token: "at" } } }, host);
+    expect(mlx.state.runs.map((run) => run.name)).toEqual(["orca--M--M-16GB"]);
+    expect(host.opened).toEqual([]);
+  });
+
+  test("the repo is read back from the name", () => {
+    expect([repoOf("orca--M--M-16GB"), repoOf("o--A")]).toEqual([{ repo: "orca/M", quant: "M-16GB" }, { repo: "o/A", quant: null }]);
+    expect(() => repoOf("mlx-vlm")).toThrow();
   });
 });
 

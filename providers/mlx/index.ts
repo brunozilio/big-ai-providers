@@ -3,6 +3,7 @@ import type { ConfigSchema } from "sdk/providers/index.ts";
 import { type Config, type Model, type TierPick, capabilities, invalid, option, parsed, pick, text, unauthorized, words } from "sdk/providers/index.ts";
 
 import { type Wanted, authorization, signedIn, wanted, whoami } from "../hub/huggingface.ts";
+import { localOf, removed, repoOf } from "../hub/locals.ts";
 import { sha256 } from "../hub/sha256.ts";
 import { CHAT } from "../wires/chat.ts";
 import { type EncodeInput, classifyWith, encodeWith, fail, frameWith } from "../wires/common.ts";
@@ -79,10 +80,14 @@ const listed = (ctx: ProviderMachine): Listed[] => (ctx.install.list() ?? []).fi
 
 export const catalog = (_: unknown, ctx: ProviderMachine) => ({ answered: { data: listed(ctx) } });
 
+export const locals = (_: unknown, ctx: ProviderMachine) => listed(ctx).map(localOf);
+
+export const removeLocal = ({ key }: { key: unknown }, ctx: ProviderMachine) => removed(ctx, listed(ctx), key);
+
 export function labelOf(item: Listed): string {
   const name = item.name.split("--").slice(1).join(" ") || item.name;
   if (item.state === "installed") return name;
-  if (item.state === "failed") return `${name} (${item.reason ?? "failed"})`;
+  if (item.state === "failed" || (item.state === "paused" && item.reason)) return `${name} (${item.reason ?? "failed"})`;
   const percent = item.total ? Math.floor((100 * item.received) / item.total) : 0;
   return `${name} (${percent}%)`;
 }
@@ -264,16 +269,27 @@ function runtime(ctx) {
   ctx.install.run({ name: RUNTIME, program: PROGRAM, steps: runtimeSteps(ctx.config), waitMs: 0 });
 }
 
+function fetched(ctx, token: string, found: Found): void {
+  const steps = modelSteps(ctx, token, found);
+  runtime(ctx);
+  const name = installName(found);
+  ctx.install.run({ name, program: MARK, steps, waitMs: 0 });
+  ctx.log(`downloading ${found.files.length} files from ${found.repo}${found.folder ? `/${found.folder}` : ""} as ${name}`);
+}
+
+export function resumeLocal({ key, config: given }: { key: unknown; config: Config }, ctx): void {
+  const token = given.auth?.access_token || unauthorized("sign in to Hugging Face again");
+  const want = repoOf(text(key) ?? "");
+  const found = chosen(filesOf(ctx, token, want.repo), want);
+  if (installName(found) !== key) invalid(`${want.repo} no longer has ${String(key)}`);
+  fetched(ctx, token, found);
+}
+
 export function signIn({ fields: given }, ctx) {
   if (ctx.platform?.os !== "macos" || ctx.platform?.arch !== "aarch64") invalid("MLX runs only on a Mac with Apple silicon");
   const want = wanted(given?.model);
   const auth = signedIn(ctx);
   const who = whoami(ctx, auth.access_token);
-  const found = chosen(filesOf(ctx, auth.access_token, want.repo), want);
-  const steps = modelSteps(ctx, auth.access_token, found);
-  runtime(ctx);
-  const name = installName(found);
-  ctx.install.run({ name, program: MARK, steps, waitMs: 0 });
-  ctx.log(`downloading ${found.files.length} files from ${found.repo}${found.folder ? `/${found.folder}` : ""} as ${name}`);
+  fetched(ctx, auth.access_token, chosen(filesOf(ctx, auth.access_token, want.repo), want));
   return { auth: { ...auth, account_id: who, email: who } };
 }
