@@ -3,6 +3,7 @@ import {
   type Config,
   type Model,
   type Reached,
+  type TierPick,
   type Tokens,
   capabilities,
   formRequest,
@@ -118,6 +119,12 @@ export function labelOf(item: Listed): string {
   return `${name} (${percent}%)`;
 }
 
+function bytesOf(item: Listed): number | null {
+  const sizes = item.files.filter((file) => gguf(file.path)).map((file) => Number(file.bytes));
+  const known = sizes.filter((size) => Number.isFinite(size) && size > 0);
+  return known.length > 0 ? known.reduce((sum, size) => sum + size, 0) : null;
+}
+
 export function page({ value }, ctx) {
   const items: Listed[] = Array.isArray(value?.data) ? value.data : [];
   const ready = (item: Listed) => item.state === "installed" && modelFile(item) !== null;
@@ -127,10 +134,23 @@ export function page({ value }, ctx) {
     .map((item) => {
       const model = option(ctx, item.name, labelOf(item));
       model.window = Number.parseInt(ctx.config.context, 10) || null;
-      model.capabilities = capabilities({ reasoning: true });
+      model.capabilities = capabilities({ reasoning: true, bytes: bytesOf(item), complete: ready(item) });
       return model;
     });
   return { models, next: null };
+}
+
+const LIGHT = ["small", "explore"];
+
+export function tierModel({ tier, models }: TierPick): string | null {
+  const sized = models
+    .filter((model) => model.capabilities?.complete === true)
+    .map((model) => ({ id: model.id, bytes: Number(model.capabilities?.bytes) }))
+    .filter((model) => Number.isFinite(model.bytes) && model.bytes > 0);
+  if (sized.length === 0) return null;
+  const light = LIGHT.includes(tier);
+  const best = sized.reduce((kept, model) => ((light ? model.bytes < kept.bytes : model.bytes > kept.bytes) ? model : kept));
+  return best.id;
 }
 
 function effortOf(effort: string): Record<string, unknown> {

@@ -169,6 +169,30 @@ describe("llamacpp", () => {
     expect(llamacpp.declared.tierModels).toBeUndefined();
   });
 
+  test("the small tiers take the lightest installed model and the others the heaviest", () => {
+    const sized = (name: string, files: [string, number][], state = "installed") =>
+      item(name, state, [], { files: files.map(([path, bytes]) => ({ path, bytes })) });
+    const listed = {
+      data: [
+        sized("o--Big--Q4_0", [["Big-00001-of-00002.gguf", 40], ["Big-00002-of-00002.gguf", 40], ["Big.mmproj-f16.gguf", 900]]),
+        sized("o--Mid--Q4_K_M", [["Mid.Q4_K_M.gguf", 50]]),
+        sized("o--Tiny--Q4_K_M", [["Tiny.Q4_K_M.gguf", 5]]),
+        sized("o--Huge--Q8_0", [], "installing"),
+      ],
+    };
+    const models = collect(llamacpp, configOf(), () => listed);
+    expect(models.find((model) => model.id.endsWith("o--Big--Q4_0"))?.capabilities.bytes).toBe(80);
+    const picked = (tier: string) => llamacpp.invoke("tierModel", { tier, way: "", models });
+    expect(["small", "explore", "main", "plan"].map(picked)).toEqual([
+      "llamacpp-local:o--Tiny--Q4_K_M",
+      "llamacpp-local:o--Tiny--Q4_K_M",
+      "llamacpp-local:o--Big--Q4_0",
+      "llamacpp-local:o--Big--Q4_0",
+    ]);
+    const downloading = collect(llamacpp, configOf(), () => ({ data: [item("o--A--Q4_0", "installing", [], { received: 1, total: 9 })] }));
+    expect(llamacpp.invoke("tierModel", { tier: "small", way: "", models: downloading })).toBeNull();
+  });
+
   test("a turn carries the sampling and the effort switches, and a model not yet downloaded is told", async () => {
     const remote = { base_url: "http://10.0.0.9:8080/v1" };
     const sent = encoded(llamacpp, { model: "o--M--Q4_K_M", effort: "low" }, null, remote);
