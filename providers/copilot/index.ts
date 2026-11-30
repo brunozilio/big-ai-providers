@@ -23,7 +23,7 @@ import {
   window,
 } from "sdk/providers/index.ts";
 import { OPENAI, SOL_PROMOTION } from "../prices/openai.ts";
-import { ANTHROPIC } from "../prices/anthropic.ts";
+import { ANTHROPIC, shortWrites } from "../prices/anthropic.ts";
 import { VERTEX } from "../prices/vertex.ts";
 import { PRICE_DATE } from "../prices/date.ts";
 import { type Codec, type EncodeInput, type Refusal, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
@@ -70,7 +70,7 @@ export function provider() {
     slot: "0x7072_6f76_6964_6572_0000_0000_0000_0006",
     window: 131_072,
     framing: "sse",
-    prices: { ...OPENAI, "gpt-5.6-sol": SOL_PROMOTION, ...ANTHROPIC, ...VERTEX },
+    prices: { ...OPENAI, "gpt-5.6-sol": SOL_PROMOTION, ...shortWrites(ANTHROPIC), ...VERTEX },
     tierModels: { main: "claude-opus-5.5", plan: "claude-opus-5.5", explore: "gpt-6-luna", small: "gpt-6-luna" },
     priceDate: PRICE_DATE,
     region: "unknown",

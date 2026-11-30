@@ -38,10 +38,9 @@ import {
   parsed,
 } from "sdk/providers/index.ts";
 import { model } from "../wires/catalog.ts";
-import { ANTHROPIC } from "../prices/anthropic.ts";
+import { ANTHROPIC, ANTHROPIC_PRICE_DATE } from "../prices/anthropic.ts";
 import { type EncodeInput, type Refusal, classifyWith, encodeWith, frameWith, outputLimit } from "../wires/common.ts";
 import { MESSAGES, cacheMarks, messagesStream } from "../wires/messages.ts";
-import { PRICE_DATE } from "../prices/date.ts";
 
 const HOURS_5 = 18_000;
 const WEEK = 604_800;
@@ -86,7 +85,7 @@ export function provider() {
     framing: "sse",
     laterDiscount: 0.5,
     prices: ANTHROPIC,
-    priceDate: PRICE_DATE,
+    priceDate: ANTHROPIC_PRICE_DATE,
     searchPrice: 0.01,
     owns: ["claude-"],
     makers: [["claude", "logo.svg"]],

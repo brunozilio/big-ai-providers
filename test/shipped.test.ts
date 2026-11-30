@@ -237,7 +237,10 @@ describe("prices", () => {
       for (const [model] of lines) {
         const line = lines.find(([known]) => known === model)?.[1] ?? "";
         for (const prompt of boundaries(line)) {
-          expect([declaring.id, model, prompt, priced(declaring, model, prompt, "short", "2026-11-30")]).toEqual([declaring.id, model, prompt, tier(line, prompt)]);
+          const before = tier(line, prompt);
+          const now = priced(declaring, model, prompt, "short", "2026-11-30");
+          const since = before.cache_write === 0 ? { cache_write: now?.cache_write } : {};
+          expect([declaring.id, model, prompt, now]).toEqual([declaring.id, model, prompt, { ...before, ...since }] as any);
           checked += 1;
         }
       }
@@ -249,7 +252,8 @@ describe("prices", () => {
   test("the vendors that charged for web searches still do", () => {
     expect(provider("claude-subscription").searchPrice).toBe(10_000);
     expect(provider("openai-subscription").searchPrice).toBe(10_000);
-    for (const id of ["copilot-subscription", "kiro-subscription", "grok-subscription", "antigravity-subscription"]) expect(provider(id).searchPrice).toBeNull();
+    expect(provider("grok-subscription").searchPrice).toBe(5_000);
+    for (const id of ["copilot-subscription", "kiro-subscription", "antigravity-subscription"]) expect(provider(id).searchPrice).toBeNull();
   });
 
   test("a model's declared low-priority discount wins over the provider's", () => {

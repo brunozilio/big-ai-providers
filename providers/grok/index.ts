@@ -32,10 +32,9 @@ import {
   unauthorized,
   window,
 } from "sdk/providers/index.ts";
-import { XAI } from "../prices/xai.ts";
+import { XAI, XAI_PRICE_DATE, XAI_SEARCH_PRICE } from "../prices/xai.ts";
 import { type EncodeInput, classifyWith, encodeWith, frameWith } from "../wires/common.ts";
 import { RESPONSES, cacheKey } from "../wires/responses.ts";
-import { PRICE_DATE } from "../prices/date.ts";
 
 const GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SKIPPED = ["imagine", "image", "embedding", "tts", "video"];
@@ -67,7 +66,8 @@ export function provider() {
     window: 500_000,
     framing: "sse",
     prices: XAI,
-    priceDate: PRICE_DATE,
+    priceDate: XAI_PRICE_DATE,
+    searchPrice: XAI_SEARCH_PRICE,
     owns: ["grok"],
     tierModels: { main: "grok-4.7", plan: "grok-4.7", explore: "grok-4.20-0309-non-reasoning", small: "grok-4.20-0309-non-reasoning" },
     makers: [["grok", "logo.svg"]],

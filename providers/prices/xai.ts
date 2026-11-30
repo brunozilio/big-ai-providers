@@ -1,5 +1,8 @@
 import { type Prices, over, usd } from "sdk/providers/index.ts";
 
+export const XAI_PRICE_DATE = "2026-11-30";
+export const XAI_SEARCH_PRICE = 0.005;
+
 export const XAI: Prices = {
   "grok-4.7": usd(2, 6, 0.5, 0, over(199_999, 4, 12, 1, 0)),
   "grok-4.6": usd(2, 6, 0.5, 0, over(199_999, 4, 12, 1, 0)),

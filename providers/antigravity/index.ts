@@ -18,7 +18,7 @@ export const config: ConfigSchema = {
   userinfo_url: { default: "https://www.googleapis.com/oauth2/v1/userinfo?alt=json", description: "Where the signed-in account is read" },
   api: { default: "https://daily-cloudcode-pa.googleapis.com", description: "The model API" },
   gemini_api: { default: "https://generativelanguage.googleapis.com/v1beta", description: "The Gemini API used with an API key" },
-  web_search: { default: "google", description: "With a Gemini API key, what answers a web search: google (Grounding with Google Search, billed by Google) or app (the search of the app)" },
+  web_search: { default: "app", description: "With a Gemini API key, what answers a web search: app (the search of the app) or google (Grounding with Google Search, billed by Google under its own terms)" },
   scopes: { default: "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs", description: "The OAuth scopes, separated by spaces" },
   callback_port: { default: "51121", description: "The port the sign-in listens on (0 picks a free one)" },
   callback_path: { default: "/oauth-callback", description: "The path the sign-in returns to" },
@@ -77,9 +77,9 @@ export function ways({ language }: { language: string }) {
       field: ["Gemini API key", "API key de Gemini", "API key do Gemini"],
       placeholder: "AIza…",
       help: [
-        "In aistudio.google.com, open API keys and create a key in the organization's Google Cloud project with billing on. It is billed to that project per use, not to a person's subscription. Web searches are estimated at the list price: the free quota is shared by the project and Google may bill searches it does not report.",
-        "En aistudio.google.com, abre API keys y crea una clave en el proyecto de Google Cloud de la organización con facturación activa. Se factura a ese proyecto por uso, no a la suscripción de una persona. Las búsquedas web se estiman al precio de lista: la cuota gratuita es compartida por el proyecto y Google puede cobrar búsquedas que no informa.",
-        "No aistudio.google.com, abra API keys e crie uma chave no projeto do Google Cloud da organização com faturamento ativo. Ela é cobrada desse projeto por uso, não da assinatura de uma pessoa. As buscas na web são estimadas pelo preço de tabela: a cota grátis é dividida por todo o projeto e o Google pode cobrar buscas que não informa.",
+        "In aistudio.google.com, open API keys and create a key in the organization's Google Cloud project with billing on. It is billed to that project per use, not to a person's subscription.",
+        "En aistudio.google.com, abre API keys y crea una clave en el proyecto de Google Cloud de la organización con facturación activa. Se factura a ese proyecto por uso, no a la suscripción de una persona.",
+        "No aistudio.google.com, abra API keys e crie uma chave no projeto do Google Cloud da organização com faturamento ativo. Ela é cobrada desse projeto por uso, não da assinatura de uma pessoa.",
       ],
       usage: { name: "Gemini API", prices: GEMINI_API, priceDate: GEMINI_PRICE_DATE },
       tierModels: { main: "gemini-4-argon", plan: "gemini-4-argon", explore: "gemini-3.8-flash", small: "gemini-3.5-flash-lite" },
@@ -122,7 +122,7 @@ function grounded(name: string, inner, allowed: boolean) {
   const others = declared.filter((tool) => tool.name !== WEB_SEARCH);
   const searches = allowed && others.length < declared.length && (combines || (family(name) === "budget" && others.length === 0));
   if (searches) inner.tools = [{ googleSearch: {} }, ...(others.length > 0 ? [{ functionDeclarations: others }] : [])];
-  if (!combines) return withoutServerTools(inner);
+  if (!combines || !allowed) return withoutServerTools(inner);
   const circulates = inner.contents.some((content) => content.parts.some(isServerTool));
   if (searches || circulates) inner.toolConfig = { ...inner.toolConfig, includeServerSideToolInvocations: true };
 }
@@ -134,7 +134,7 @@ function bind(config: Config, body, search: string) {
     return { ...body, request: inner, project: config.auth?.account_id ?? "" };
   }
   delete inner.sessionId;
-  grounded(modelName(body), inner, search !== "app");
+  grounded(modelName(body), inner, search === "google");
   return inner;
 }
 

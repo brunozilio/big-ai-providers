@@ -101,6 +101,9 @@ function usage(out: Event[], given: any) {
   set("cache_read", given.cache_read_input_tokens);
   set("cache_write", given.cache_creation_input_tokens);
   set("searches", given.server_tool_use?.web_search_requests);
+  const short = given.cache_creation?.ephemeral_5m_input_tokens;
+  const long = given.cache_creation?.ephemeral_1h_input_tokens;
+  if (typeof short === "number" && typeof long === "number") read.cache_writes = { short, long };
   if (Object.keys(read).length > 0) out.push({ type: "usage", ...read });
 }
 

@@ -13,7 +13,8 @@ function run(codec: Codec, frames: unknown[]) {
   return whole;
 }
 
-const antigravity = await shipped("antigravity");
+const antigravity = await shipped("antigravity", { given: { web_search: "google" } });
+const standard = await shipped("antigravity");
 const copilot = await shipped("copilot");
 const chatgpt = await shipped("chatgpt");
 const key = () => antigravity.pasted("api_key", { key: "AIza-1" });
@@ -48,9 +49,8 @@ describe("google search on the gemini api key", () => {
     expect(alone.toolConfig).toBeUndefined();
   });
 
-  test("the app's own search answers when the section says so", async () => {
-    const app = await shipped("antigravity", { given: { web_search: "app" } });
-    const body = encoded(app, { model: "gemini-4-hydrogen", tools: [SEARCH, WEATHER] }, null, key()).body;
+  test("the app's own search answers unless the section asks for google", () => {
+    const body = encoded(standard, { model: "gemini-4-hydrogen", tools: [SEARCH, WEATHER] }, null, key()).body;
     expect(declared(body)).toEqual(["WebSearch", "getWeather"]);
     expect(JSON.stringify(body)).not.toContain("googleSearch");
   });
@@ -93,7 +93,8 @@ describe("google search in the answer", () => {
     const body = sent("gemini-4-hydrogen", [SEARCH, WEATHER], key(), history);
     expect(body.contents[1].parts).toEqual([CALLED, ANSWERED, { ...WEATHER_CALL, functionCall: { id: "m4q8z1v6", name: "getWeather", args: { city: "Utqiagvik" } } }]);
     expect(sent("gemini-4-hydrogen", [], key(), history).toolConfig).toEqual({ includeServerSideToolInvocations: true });
-    for (const other of [sent("gemini-2.5-pro", [WEATHER], key(), history), sent("gemini-4-argon-high", [WEATHER], subscription(), history)]) {
+    const off = encoded(standard, { model: "gemini-4-hydrogen", tools: [SEARCH, WEATHER], messages: history }, null, key()).body;
+    for (const other of [off, sent("gemini-2.5-pro", [WEATHER], key(), history), sent("gemini-4-argon-high", [WEATHER], subscription(), history)]) {
       expect(JSON.stringify(other)).not.toContain("toolCall");
       expect(JSON.stringify(other)).not.toContain("toolResponse");
       expect(JSON.stringify(other)).not.toContain("includeServerSideToolInvocations");
@@ -168,13 +169,6 @@ describe("prices of the modalities and of the searches", () => {
     expect(search("gemini-2.5-pro", "2026-11-30")).toEqual([0.035, "prompt"]);
     expect(search("gemini-2.5-pro", "2026-12-01")).toEqual([0.014, "query"]);
     expect(search("gemini-2.5-flash-lite", "2027-01-01")).toEqual([0.035, "prompt"]);
-  });
-
-  test("the way says its searches are at the list price in each language", () => {
-    const help = (language: string) => antigravity.ways(language).find((item: { key: string }) => item.key === "api_key").fields[0].help;
-    expect(help("en")).toContain("list price");
-    expect(help("es")).toContain("precio de lista");
-    expect(help("pt")).toContain("preço de tabela");
   });
 });
 

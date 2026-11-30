@@ -204,10 +204,15 @@ function outputItem(state: State, item: any, out: Event[]) {
 }
 
 function usage(state: State, given: any, out: Event[]) {
-  const cached = typeof given?.input_tokens_details?.cached_tokens === "number" ? given.input_tokens_details.cached_tokens : 0;
+  const details = given?.input_tokens_details;
+  const cached = typeof details?.cached_tokens === "number" ? details.cached_tokens : 0;
+  const written = typeof details?.cache_write_tokens === "number" ? details.cache_write_tokens : 0;
+  const half = details?.cache_write_tokens_details?.ttl_30m_tokens;
+  const twelve = details?.cache_write_tokens_details?.ttl_12h_tokens;
+  const writes = typeof half === "number" && typeof twelve === "number" ? { cache_writes: { short: half, "12h": twelve } } : {};
   const input = typeof given?.input_tokens === "number" ? given.input_tokens : 0;
   const output = typeof given?.output_tokens === "number" ? given.output_tokens : 0;
-  out.push({ type: "usage", input: Math.max(0, input - cached), output, cache_read: cached, cache_write: 0, searches: state.searches ?? 0 });
+  out.push({ type: "usage", input: Math.max(0, input - cached - written), output, cache_read: cached, cache_write: written, ...writes, searches: state.searches ?? 0 });
 }
 
 function completed(state: State, response: any, out: Event[]) {
