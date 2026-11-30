@@ -1,3 +1,4 @@
+import type { InstallListed, InstallStep, ProviderMachine } from "sdk/machine.ts";
 import type { ConfigSchema } from "sdk/providers/index.ts";
 import {
   type Config,
@@ -23,7 +24,8 @@ import { CHAT } from "../wires/chat.ts";
 import { withTextCalls } from "./calls.ts";
 
 type File = { name: string; size: number | null; sha256: string | null };
-type Listed = { name: string; state: string; reason?: string; received: number; total: number | null; files: { path: string; bytes: number }[] };
+type Listed = InstallListed;
+type Machine = ProviderMachine & { config: Config & Record<string, any> };
 type Wanted = { repo: string; quant: string | null };
 type Found = { repo: string; files: File[] };
 
@@ -107,7 +109,7 @@ export const base = () => "";
 
 export const headers = (): [string, string][] => [["accept", "text/event-stream"]];
 
-const listed = (ctx): Listed[] => (ctx.install.list() ?? []).filter((item: Listed) => item.name !== SERVER && item.state !== "absent");
+const listed = (ctx: ProviderMachine): Listed[] => (ctx.install.list() ?? []).filter((item: Listed) => item.name !== SERVER && item.state !== "absent");
 
 export const catalog = (_: unknown, ctx) => ({ answered: { data: listed(ctx) } });
 
@@ -182,7 +184,7 @@ function shape(ctx, body, effort: string) {
 
 const bareName = (model: string) => model.slice(model.lastIndexOf(":") + 1);
 
-function serverProgram(ctx, items: Listed[]): string {
+function serverProgram(ctx: Machine, items: Listed[]): string {
   const chosen = text(ctx.config.server)?.trim();
   if (chosen) return chosen;
   const installed = items.find((item) => item.name === SERVER && item.state === "installed");
@@ -191,7 +193,7 @@ function serverProgram(ctx, items: Listed[]): string {
   return ctx.process.which({ command: SERVER }) ?? fail("provider", "llama-server is not installed: sign in to llama.cpp again or put llama-server on PATH");
 }
 
-function modelPath(ctx, items: Listed[], name: string): string {
+function modelPath(ctx: Machine, items: Listed[], name: string): string {
   const item = items.find((each) => each.name === name);
   if (item === undefined) return fail("provider", `${name} is not downloaded: sign in to llama.cpp again with this model`);
   if (item.state === "installing") return fail("overloaded", `${labelOf(item)} is still downloading`);
@@ -214,7 +216,7 @@ export function serverArgs(config, path: string): string[] {
   ];
 }
 
-function running(ctx): { key: string }[] {
+function running(ctx: ProviderMachine) {
   try {
     return ctx.process.list() ?? [];
   } catch {
@@ -227,7 +229,7 @@ const seconds = (value: unknown, otherwise: number) => {
   return Number.isFinite(given) && given >= 0 ? given : otherwise;
 };
 
-function freeOthers(ctx, name: string) {
+function freeOthers(ctx: Machine, name: string) {
   const together = ctx.config.when_busy === "together";
   const deadline = together ? 0 : 1000 * seconds(ctx.config.busy_seconds, 600);
   for (const other of running(ctx)) {
@@ -237,7 +239,7 @@ function freeOthers(ctx, name: string) {
   }
 }
 
-export function served(ctx, model: string): string {
+export function served(ctx: Machine, model: string): string {
   const name = bareName(model);
   const items = ctx.install.list() ?? [];
   const path = modelPath(ctx, items, name);
@@ -421,7 +423,7 @@ export function installName(found: Found): string {
   return [...found.repo.split("/"), quant].map(plainPart).join("--");
 }
 
-export function modelSteps(ctx, token: string, found: Found) {
+export function modelSteps(ctx, token: string, found: Found): InstallStep[] {
   return found.files.map((file) => {
     const path = file.name.split("/").map(encodeURIComponent).join("/");
     const sha256 = file.sha256 ?? invalid(`Hugging Face gave no checksum for ${file.name} in ${found.repo}`);
