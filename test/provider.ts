@@ -152,8 +152,8 @@ export class Shipped {
   get makers(): [string, string][] {
     return (this.declared.makers ?? []).map(([word, logo]) => [word, this.file(logo)]);
   }
-  get smallModel(): string | null {
-    return this.declared.smallModel ?? null;
+  get backgroundModel(): string | null {
+    return this.declared.tierModels?.background ?? null;
   }
   get servesAll(): boolean {
     return this.declared.servesAll === true;

@@ -160,10 +160,10 @@ describe("ownership", () => {
     expect(claude.alias("haiku")).toBe("claude-haiku-5-5");
     expect(claude.alias("gpt")).toBeNull();
     expect(provider("kiro-subscription").alias("haiku")).toBeNull();
-    expect(claude.smallModel).toBe("claude-haiku-5-5");
-    expect(provider("openai-subscription").smallModel).toBe("gpt-6-luna");
-    expect(provider("kiro-subscription").smallModel).toBe("claude-haiku-4.5");
-    for (const id of ["grok-subscription", "copilot-subscription", "antigravity-subscription"]) expect(provider(id).smallModel).toBeNull();
+    expect(claude.backgroundModel).toBe("claude-haiku-5-5");
+    expect(provider("openai-subscription").backgroundModel).toBe("gpt-6-luna");
+    expect(provider("kiro-subscription").backgroundModel).toBe("claude-haiku-4.5");
+    for (const id of ["grok-subscription", "copilot-subscription", "antigravity-subscription"]) expect(provider(id).backgroundModel).toBeNull();
   });
 
   test("the logo of a model is its declared maker whatever account serves it", () => {

@@ -31,10 +31,10 @@ const cheapest = (id: string, models: string[]) => {
   return [...rated].sort((a, b) => (a[1] as number) - (b[1] as number))[0]?.[0];
 };
 
-describe("agent-engine small_model", () => {
-  test("each provider brings its own small model", () => {
-    expect(named("claude-subscription").smallModel).toBe("claude-haiku-5-5");
-    expect(named("openai-subscription").smallModel).toBe("gpt-6-luna");
+describe("agent-engine background model", () => {
+  test("each provider brings its own background model", () => {
+    expect(named("claude-subscription").backgroundModel).toBe("claude-haiku-5-5");
+    expect(named("openai-subscription").backgroundModel).toBe("gpt-6-luna");
   });
 
   test("a subscription without the declared model gets its cheapest priced one", () => {
@@ -43,12 +43,12 @@ describe("agent-engine small_model", () => {
   });
 
   test("kiro declares haiku under its own name", () => {
-    expect(named("kiro-subscription").smallModel).toBe("claude-haiku-4.5");
+    expect(named("kiro-subscription").backgroundModel).toBe("claude-haiku-4.5");
   });
 
   test("copilot takes the cheapest model it lists whoever makes it", () => {
     const listed = ["claude-sonnet-4.5", "claude-haiku-4.5", "gpt-6.1-sol", "unpriced-model"].map((model) => `copilot-subscription:${model}`);
-    expect(named("copilot-subscription").smallModel).toBeNull();
+    expect(named("copilot-subscription").backgroundModel).toBeNull();
     expect(inputRate("copilot-subscription", "copilot-subscription:unpriced-model")).toBeNull();
     expect(cheapest("copilot-subscription", listed)).toBe("copilot-subscription:claude-haiku-4.5");
   });
@@ -60,8 +60,8 @@ describe("agent-engine small_model", () => {
 });
 
 describe("agent-engine engine_chores", () => {
-  test("a chore runs on the small model", () => {
-    expect(named("claude-subscription").smallModel).toBe("claude-haiku-5-5");
+  test("a chore runs on the background model", () => {
+    expect(named("claude-subscription").backgroundModel).toBe("claude-haiku-5-5");
   });
 });
 

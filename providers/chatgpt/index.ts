@@ -80,8 +80,7 @@ export function provider() {
     searchPrice: 0.01,
     owns: ["gpt-", "o1", "o3", "o4"],
     makers: [["gpt", "openai.svg"], ["codex", "openai.svg"], ["o3", "openai.svg"], ["o4", "openai.svg"]],
-    smallModel: "gpt-6-luna",
-    tierModels: { main: "gpt-6.2-astra", plan: "gpt-6.2-astra", explore: "gpt-6-luna", small: "gpt-6-luna" },
+    tierModels: { main: "gpt-6.2-astra", plan: "gpt-6.2-astra", explore: "gpt-6-luna", small: "gpt-6-luna", background: "gpt-6-luna" },
     region: "unknown",
     dataHandling: { training: "unknown", retention: "unknown" },
   };

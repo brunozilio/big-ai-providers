@@ -91,8 +91,7 @@ export function provider() {
     owns: ["claude-"],
     makers: [["claude", "logo.svg"]],
     aliases: { sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5", haiku: "claude-haiku-5-5" },
-    smallModel: "claude-haiku-5-5",
-    tierModels: { main: "claude-opus-5-5", plan: "claude-opus-5-5", explore: "claude-haiku-5-5", small: "claude-haiku-5-5" },
+    tierModels: { main: "claude-opus-5-5", plan: "claude-opus-5-5", explore: "claude-haiku-5-5", small: "claude-haiku-5-5", background: "claude-haiku-5-5" },
     region: "unknown",
     dataHandling: { training: "unknown", retention: "unknown" },
   };
